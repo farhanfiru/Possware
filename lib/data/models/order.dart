@@ -8,9 +8,9 @@ extension OrderTypeExtension on OrderType {
       case OrderType.dineIn:
         return 'DINE_IN';
       case OrderType.walkIn:
-        return 'TAKE_AWAY';
+        return 'WALKIN';
       case OrderType.parcel:
-        return 'TAKE_AWAY';
+        return 'PARCEL';
       case OrderType.delivery:
         return 'DELIVERY';
     }
@@ -33,12 +33,6 @@ extension OrderTypeExtension on OrderType {
     switch (val.toUpperCase()) {
       case 'DINE_IN':
         return OrderType.dineIn;
-      case 'TAKE_AWAY':
-      case 'TAKEAWAY':
-        if (notes != null && notes.contains('[PARCEL')) {
-          return OrderType.parcel;
-        }
-        return OrderType.walkIn;
       case 'WALKIN':
       case 'WALK_IN':
         return OrderType.walkIn;
@@ -46,6 +40,13 @@ extension OrderTypeExtension on OrderType {
         return OrderType.parcel;
       case 'DELIVERY':
         return OrderType.delivery;
+      case 'TAKE_AWAY':
+      case 'TAKEAWAY':
+        // Legacy fallback for old bills created before migration
+        if (notes != null && notes.contains('[PARCEL')) {
+          return OrderType.parcel;
+        }
+        return OrderType.walkIn;
       default:
         return OrderType.dineIn;
     }
@@ -203,6 +204,15 @@ class OrderModel {
 
     final notes = json['delivery_notes'] as String?;
     final parsedParcel = OrderModel.parseParcelNotes(notes);
+    String? resolvedTable = json['table_display'] as String?;
+    if ((resolvedTable == null || resolvedTable.trim().isEmpty) && notes != null) {
+      final tMatch = RegExp(r'\[TABLE:([^\]]+)\]', caseSensitive: false).firstMatch(notes);
+      if (tMatch != null) {
+        resolvedTable = tMatch.group(1)?.trim();
+      }
+    }
+    String cleanNotes = parsedParcel.cleanNotes.isNotEmpty ? parsedParcel.cleanNotes : (notes ?? '');
+    cleanNotes = cleanNotes.replaceAll(RegExp(r'\[TABLE:[^\]]+\]', caseSensitive: false), '').trim();
     final rawType = json['order_type'] as String? ?? 'DINE_IN';
     final parsedOrderType = OrderTypeExtension.fromString(rawType, notes: notes);
 
@@ -233,11 +243,11 @@ class OrderModel {
       orderType: parsedOrderType,
       status: json['status'] as String? ?? 'OPEN',
       tableSessionId: json['table_session_id'] as String?,
-      tableDisplay: json['table_display'] as String?,
+      tableDisplay: resolvedTable,
       customerName: json['customer_name'] as String?,
       customerPhone: json['customer_phone'] as String?,
       deliveryAddress: json['delivery_address'] as String?,
-      deliveryNotes: parsedParcel.cleanNotes.isNotEmpty ? parsedParcel.cleanNotes : notes,
+      deliveryNotes: cleanNotes.isNotEmpty ? cleanNotes : null,
       subtotal: finalSubtotal,
       discount: rawDiscount,
       tax: rawTax,
@@ -270,8 +280,8 @@ class OrderModel {
       'tax': tax,
       'parcel_charge': parcelCharge,
       'total_amount': totalAmount,
-      'created_at': createdAt.toIso8601String(),
-      'completed_at': completedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'completed_at': completedAt?.toUtc().toIso8601String(),
       'order_items': items.map((i) => i.toJson()).toList(),
     };
   }

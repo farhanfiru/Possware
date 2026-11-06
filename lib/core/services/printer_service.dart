@@ -1,15 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
-import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/bill.dart';
 import '../utils/esc_pos_builder.dart';
-import '../utils/formatters.dart';
 
-enum PrinterConnectionType { bluetooth, cable }
+enum PrinterConnectionType { bluetooth, wifi }
 
 class PrinterService extends ChangeNotifier {
   static final PrinterService _instance = PrinterService._internal();
@@ -20,8 +18,8 @@ class PrinterService extends ChangeNotifier {
   static const String _prefPaperSizeKey = 'cfc_printer_paper_size';
   static const String _prefBtMacKey = 'cfc_printer_bt_mac';
   static const String _prefBtNameKey = 'cfc_printer_bt_name';
-  static const String _prefSystemPrinterNameKey = 'cfc_printer_sys_name';
-  static const String _prefSystemPrinterUrlKey = 'cfc_printer_sys_url';
+  static const String _prefWifiIpKey = 'cfc_printer_wifi_ip';
+  static const String _prefWifiPortKey = 'cfc_printer_wifi_port';
 
   // Config
   PrinterConnectionType _connectionType = PrinterConnectionType.bluetooth;
@@ -33,10 +31,12 @@ class PrinterService extends ChangeNotifier {
   bool _isBtConnected = false;
   bool _isBtScanning = false;
 
-  // Cable / System Printer State
-  Printer? _selectedSystemPrinter;
-  List<Printer> _availableSystemPrinters = [];
-  bool _isSystemScanning = false;
+  // WiFi / Network State
+  String _wifiIp = '192.168.1.100';
+  int _wifiPort = 9100;
+  bool _isWifiConnected = false;
+  bool _isWifiScanning = false;
+  List<String> _discoveredIps = [];
 
   // General State
   String? _errorMessage;
@@ -45,7 +45,8 @@ class PrinterService extends ChangeNotifier {
   // Getters
   PrinterConnectionType get connectionType => _connectionType;
   bool get isBluetooth => _connectionType == PrinterConnectionType.bluetooth;
-  bool get isCable => _connectionType == PrinterConnectionType.cable;
+  bool get isWifi => _connectionType == PrinterConnectionType.wifi;
+  bool get isCable => isWifi; // Backwards compatibility alias
 
   String get paperSize => _paperSize;
   bool get is58mm => _paperSize == '58mm';
@@ -57,13 +58,14 @@ class PrinterService extends ChangeNotifier {
   bool get isBtConnected => _isBtConnected;
   bool get isBtScanning => _isBtScanning;
 
-  // System / Cable getters
-  Printer? get selectedPrinter => _selectedSystemPrinter;
-  Printer? get selectedSystemPrinter => _selectedSystemPrinter;
-  List<Printer> get availablePrinters => _availableSystemPrinters;
-  List<Printer> get availableSystemPrinters => _availableSystemPrinters;
-  bool get isSystemScanning => _isSystemScanning;
-  bool get isScanning => isBluetooth ? _isBtScanning : _isSystemScanning;
+  // WiFi getters
+  String get wifiIp => _wifiIp;
+  int get wifiPort => _wifiPort;
+  bool get isWifiConnected => _isWifiConnected;
+  bool get isWifiScanning => _isWifiScanning;
+  List<String> get discoveredIps => _discoveredIps;
+
+  bool get isScanning => isBluetooth ? _isBtScanning : _isWifiScanning;
 
   String? get errorMessage => _errorMessage;
   PdfPageFormat get pageFormat => is58mm ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
@@ -78,8 +80,7 @@ class PrinterService extends ChangeNotifier {
         return _selectedBtDevice != null ? 'BT: Reconnect' : 'BT: No Printer';
       }
     } else {
-      final name = _selectedSystemPrinter?.name ?? 'Default Cable';
-      return 'Cable: $name';
+      return _isWifiConnected ? 'WiFi: $_wifiIp:$_wifiPort' : 'WiFi: $_wifiIp';
     }
   }
 
@@ -87,7 +88,7 @@ class PrinterService extends ChangeNotifier {
     if (isBluetooth) {
       return _isBtConnected;
     } else {
-      return _selectedSystemPrinter != null || _availableSystemPrinters.isNotEmpty;
+      return _wifiIp.trim().isNotEmpty;
     }
   }
 
@@ -98,8 +99,8 @@ class PrinterService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedType = prefs.getString(_prefConnectionTypeKey);
-      if (savedType == 'CABLE') {
-        _connectionType = PrinterConnectionType.cable;
+      if (savedType == 'WIFI' || savedType == 'CABLE') {
+        _connectionType = PrinterConnectionType.wifi;
       } else {
         _connectionType = PrinterConnectionType.bluetooth;
       }
@@ -107,39 +108,24 @@ class PrinterService extends ChangeNotifier {
       _paperSize = prefs.getString(_prefPaperSizeKey) ?? '80mm';
       final savedBtMac = prefs.getString(_prefBtMacKey);
       final savedBtName = prefs.getString(_prefBtNameKey);
-      final savedSysName = prefs.getString(_prefSystemPrinterNameKey);
-      final savedSysUrl = prefs.getString(_prefSystemPrinterUrlKey);
+      _wifiIp = prefs.getString(_prefWifiIpKey) ?? '192.168.1.100';
+      _wifiPort = prefs.getInt(_prefWifiPortKey) ?? 9100;
 
-      // Initialize System Printers
-      try {
-        final sysPrinters = await Printing.listPrinters();
-        _availableSystemPrinters = sysPrinters;
-        if (savedSysName != null && sysPrinters.isNotEmpty) {
-          _selectedSystemPrinter = sysPrinters.firstWhere(
-            (p) => p.name == savedSysName || (savedSysUrl != null && p.url == savedSysUrl),
-            orElse: () => sysPrinters.first,
-          );
-        } else if (sysPrinters.isNotEmpty) {
-          _selectedSystemPrinter = sysPrinters.first;
-        }
-      } catch (_) {}
+      // Restore saved Bluetooth device info
+      if (savedBtMac != null && savedBtName != null) {
+        _selectedBtDevice = BluetoothInfo(name: savedBtName, macAdress: savedBtMac);
+      }
 
-      // Initialize Bluetooth
-      if (isBluetooth) {
-        await scanBluetoothPrinters();
-        if (savedBtMac != null && _availableBtDevices.isNotEmpty) {
-          final matched = _availableBtDevices.firstWhere(
-            (d) => d.macAdress == savedBtMac,
-            orElse: () => _availableBtDevices.first,
-          );
-          _selectedBtDevice = matched;
-          // Attempt auto-connect
-          await connectBluetooth(matched);
-        } else if (savedBtMac != null && savedBtName != null) {
-          final stub = BluetoothInfo(name: savedBtName, macAdress: savedBtMac);
-          _selectedBtDevice = stub;
-          await connectBluetooth(stub);
-        }
+      // Initialize Bluetooth gently without blocking cold startup
+      if (isBluetooth && _selectedBtDevice != null) {
+        try {
+          final isBtOn = await PrintBluetoothThermal.bluetoothEnabled.timeout(const Duration(seconds: 2));
+          if (isBtOn) {
+            connectBluetooth(_selectedBtDevice!).timeout(const Duration(seconds: 3)).catchError((_) => false);
+          }
+        } catch (_) {}
+      } else if (isWifi && _wifiIp.trim().isNotEmpty) {
+        testWifiConnection().timeout(const Duration(seconds: 3)).catchError((_) => false);
       }
 
       // Start periodic status check for Bluetooth connection
@@ -152,8 +138,8 @@ class PrinterService extends ChangeNotifier {
 
   void _startStatusTimer() {
     _statusCheckTimer?.cancel();
-    _statusCheckTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
-      if (isBluetooth && _selectedBtDevice != null) {
+    _statusCheckTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
+      if (isBluetooth && _selectedBtDevice != null && !_isBtScanning) {
         await checkBluetoothConnection();
       }
     });
@@ -169,11 +155,13 @@ class PrinterService extends ChangeNotifier {
   // Connection Type & Paper Size Switchers
   // --------------------------------------------------------------------------
   Future<void> setConnectionType(PrinterConnectionType type) async {
+    if (_connectionType == type) return;
     _connectionType = type;
+    _errorMessage = null;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefConnectionTypeKey, type == PrinterConnectionType.bluetooth ? 'BLUETOOTH' : 'CABLE');
+      await prefs.setString(_prefConnectionTypeKey, type == PrinterConnectionType.bluetooth ? 'BLUETOOTH' : 'WIFI');
     } catch (_) {}
 
     if (type == PrinterConnectionType.bluetooth) {
@@ -182,7 +170,7 @@ class PrinterService extends ChangeNotifier {
         await connectBluetooth(_selectedBtDevice!);
       }
     } else {
-      await scanSystemPrinters();
+      await testWifiConnection();
     }
   }
 
@@ -197,15 +185,147 @@ class PrinterService extends ChangeNotifier {
   }
 
   // --------------------------------------------------------------------------
+  // WiFi / Network Management
+  // --------------------------------------------------------------------------
+  Future<void> setWifiConfig(String ip, int port) async {
+    _wifiIp = ip.trim();
+    _wifiPort = port;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefWifiIpKey, _wifiIp);
+      await prefs.setInt(_prefWifiPortKey, _wifiPort);
+    } catch (_) {}
+    await testWifiConnection();
+  }
+
+  Future<bool> testWifiConnection({String? ip, int? port}) async {
+    final targetIp = (ip ?? _wifiIp).trim();
+    final targetPort = port ?? _wifiPort;
+    if (targetIp.isEmpty) {
+      _errorMessage = 'Please enter a valid IP address.';
+      _isWifiConnected = false;
+      notifyListeners();
+      return false;
+    }
+
+    Socket? socket;
+    try {
+      socket = await Socket.connect(targetIp, targetPort, timeout: const Duration(seconds: 3));
+      _isWifiConnected = true;
+      _errorMessage = null;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _isWifiConnected = false;
+      _errorMessage = 'Cannot reach printer at $targetIp:$targetPort. Ensure printer is turned on and connected to the router.';
+      notifyListeners();
+      return false;
+    } finally {
+      socket?.destroy();
+    }
+  }
+
+  Future<bool> printWifiBytes(List<int> bytes) async {
+    if (_wifiIp.trim().isEmpty) {
+      _errorMessage = 'Printer IP address is not configured.';
+      notifyListeners();
+      return false;
+    }
+
+    Socket? socket;
+    try {
+      socket = await Socket.connect(_wifiIp.trim(), _wifiPort, timeout: const Duration(seconds: 4));
+      socket.add(bytes);
+      await socket.flush();
+      await socket.close();
+      _isWifiConnected = true;
+      _errorMessage = null;
+      return true;
+    } catch (e) {
+      _isWifiConnected = false;
+      _errorMessage = 'WiFi print failed: $e. Check IP $_wifiIp:$_wifiPort and router connection.';
+      notifyListeners();
+      return false;
+    } finally {
+      socket?.destroy();
+    }
+  }
+
+  Future<void> scanLocalNetworkPrinters() async {
+    if (_isWifiScanning) return;
+    _isWifiScanning = true;
+    _discoveredIps = [];
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      String? subnet;
+      try {
+        final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+        for (final interface in interfaces) {
+          for (final addr in interface.addresses) {
+            if (!addr.isLoopback &&
+                (addr.address.startsWith('192.168.') ||
+                 addr.address.startsWith('10.') ||
+                 addr.address.startsWith('172.'))) {
+              final parts = addr.address.split('.');
+              if (parts.length == 4) {
+                subnet = '${parts[0]}.${parts[1]}.${parts[2]}';
+                break;
+              }
+            }
+          }
+          if (subnet != null) break;
+        }
+      } catch (_) {}
+
+      subnet ??= '192.168.1';
+
+      // Scan common POS thermal printer IPs
+      final candidateHosts = [100, 199, 200, 201, 101, 102, 50, 80, 2, 254];
+      final List<Future> checks = [];
+
+      for (final host in candidateHosts) {
+        final testIp = '$subnet.$host';
+        checks.add(() async {
+          try {
+            final s = await Socket.connect(testIp, _wifiPort, timeout: const Duration(milliseconds: 700));
+            await s.close();
+            s.destroy();
+            if (!_discoveredIps.contains(testIp)) {
+              _discoveredIps.add(testIp);
+              notifyListeners();
+            }
+          } catch (_) {}
+        }());
+      }
+
+      await Future.wait(checks);
+      if (_discoveredIps.isNotEmpty && !_discoveredIps.contains(_wifiIp)) {
+        _wifiIp = _discoveredIps.first;
+      }
+    } catch (_) {
+    } finally {
+      _isWifiScanning = false;
+      notifyListeners();
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Bluetooth Management
   // --------------------------------------------------------------------------
   Future<List<BluetoothInfo>> scanBluetoothPrinters() async {
+    if (_isBtScanning) return _availableBtDevices;
     _isBtScanning = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      final bool isBtOn = await PrintBluetoothThermal.bluetoothEnabled;
+      final bool isBtOn = await PrintBluetoothThermal.bluetoothEnabled.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => false,
+      );
       if (!isBtOn) {
         _errorMessage = 'Bluetooth is currently turned OFF. Please enable Bluetooth in tablet settings.';
         _isBtConnected = false;
@@ -214,7 +334,10 @@ class PrinterService extends ChangeNotifier {
         return [];
       }
 
-      final List<BluetoothInfo> list = await PrintBluetoothThermal.pairedBluetooths;
+      final List<BluetoothInfo> list = await PrintBluetoothThermal.pairedBluetooths.timeout(
+        const Duration(seconds: 4),
+        onTimeout: () => <BluetoothInfo>[],
+      );
       _availableBtDevices = list;
 
       if (_selectedBtDevice != null) {
@@ -226,47 +349,77 @@ class PrinterService extends ChangeNotifier {
         _selectedBtDevice = list.first;
       }
 
-      await checkBluetoothConnection();
+      try {
+        final bool status = await PrintBluetoothThermal.connectionStatus;
+        if (_isBtConnected != status) {
+          _isBtConnected = status;
+        }
+      } catch (_) {}
     } catch (e) {
-      _errorMessage = 'Bluetooth scan failed: $e';
+      _errorMessage = 'Error scanning Bluetooth printers: $e';
     } finally {
       _isBtScanning = false;
       notifyListeners();
     }
+
     return _availableBtDevices;
   }
 
   Future<bool> connectBluetooth(BluetoothInfo device) async {
+    _selectedBtDevice = device;
     _errorMessage = null;
     notifyListeners();
-    try {
-      final connected = await PrintBluetoothThermal.connect(macPrinterAddress: device.macAdress);
-      _isBtConnected = connected;
-      _selectedBtDevice = device;
 
-      if (connected) {
+    try {
+      final bool isBtOn = await PrintBluetoothThermal.bluetoothEnabled;
+      if (!isBtOn) {
+        _errorMessage = 'Bluetooth is OFF. Please enable Bluetooth first.';
+        _isBtConnected = false;
+        notifyListeners();
+        return false;
+      }
+
+      final bool isAlreadyConnected = await PrintBluetoothThermal.connectionStatus;
+      if (isAlreadyConnected) {
+        try {
+          await PrintBluetoothThermal.disconnect;
+          await Future.delayed(const Duration(milliseconds: 250));
+        } catch (_) {}
+      }
+
+      final bool result = await PrintBluetoothThermal.connect(
+        macPrinterAddress: device.macAdress,
+      ).timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => false,
+      );
+
+      _isBtConnected = result;
+
+      if (result) {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_prefBtMacKey, device.macAdress);
         await prefs.setString(_prefBtNameKey, device.name);
+        _errorMessage = null;
       } else {
-        _errorMessage = 'Failed to connect to ${device.name}. Ensure printer is turned on and paired.';
+        _errorMessage = 'Failed to connect to "${device.name}". Ensure printer is ON and close enough.';
       }
-      notifyListeners();
-      return connected;
     } catch (e) {
       _isBtConnected = false;
       _errorMessage = 'Connection error: $e';
-      notifyListeners();
-      return false;
     }
+
+    notifyListeners();
+    return _isBtConnected;
   }
 
   Future<void> disconnectBluetooth() async {
     try {
       await PrintBluetoothThermal.disconnect;
-      _isBtConnected = false;
-      notifyListeners();
     } catch (_) {}
+    _isBtConnected = false;
+    _errorMessage = null;
+    notifyListeners();
   }
 
   Future<bool> checkBluetoothConnection() async {
@@ -278,81 +431,43 @@ class PrinterService extends ChangeNotifier {
       }
       return status;
     } catch (_) {
-      _isBtConnected = false;
-      notifyListeners();
       return false;
     }
   }
 
   // --------------------------------------------------------------------------
-  // System / Cable Printer Management
+  // ESC/POS Direct Thermal Printing Pipeline (Bluetooth + WiFi)
   // --------------------------------------------------------------------------
-  Future<List<Printer>> scanSystemPrinters() async {
-    _isSystemScanning = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      final printers = await Printing.listPrinters();
-      _availableSystemPrinters = printers;
-      if (_selectedSystemPrinter != null) {
-        final exists = printers.any((p) => p.name == _selectedSystemPrinter!.name);
-        if (!exists && printers.isNotEmpty) {
-          _selectedSystemPrinter = printers.first;
-        }
-      } else if (printers.isNotEmpty) {
-        _selectedSystemPrinter = printers.first;
-      }
-    } catch (e) {
-      _errorMessage = 'Cable printer discovery failed: $e';
-    } finally {
-      _isSystemScanning = false;
-      notifyListeners();
-    }
-    return _availableSystemPrinters;
-  }
-
-  Future<void> selectPrinter(Printer printer) async {
-    _selectedSystemPrinter = printer;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefSystemPrinterNameKey, printer.name);
-      await prefs.setString(_prefSystemPrinterUrlKey, printer.url);
-    } catch (_) {}
-  }
-
-  // --------------------------------------------------------------------------
-  // ESC/POS Direct Print
-  // --------------------------------------------------------------------------
-
-  /// Sends raw ESC/POS byte sequence directly to Bluetooth thermal printer
   Future<bool> printEscPosBytes(List<int> bytes) async {
-    if (!isBluetooth) return false;
+    if (bytes.isEmpty) return false;
 
-    // Check or reconnect
-    bool connected = _isBtConnected;
-    if (!connected && _selectedBtDevice != null) {
-      connected = await connectBluetooth(_selectedBtDevice!);
+    if (isBluetooth) {
+      if (!_isBtConnected && _selectedBtDevice != null) {
+        await connectBluetooth(_selectedBtDevice!);
+      }
+
+      if (!_isBtConnected) {
+        _errorMessage = 'Bluetooth printer is disconnected. Please reconnect.';
+        notifyListeners();
+        return false;
+      }
+
+      try {
+        final bool success = await PrintBluetoothThermal.writeBytes(bytes);
+        return success;
+      } catch (e) {
+        _errorMessage = 'Bluetooth ESC/POS Write error: $e';
+        notifyListeners();
+        return false;
+      }
+    } else if (isWifi) {
+      return await printWifiBytes(bytes);
     }
 
-    if (!connected) {
-      _errorMessage = 'Printer is not connected. Connect via Bluetooth in Printer Settings.';
-      notifyListeners();
-      return false;
-    }
-
-    try {
-      final success = await PrintBluetoothThermal.writeBytes(bytes);
-      return success;
-    } catch (e) {
-      _errorMessage = 'ESC/POS Write error: $e';
-      notifyListeners();
-      return false;
-    }
+    return false;
   }
 
-  /// Print Test Slip (ESC/POS if Bluetooth, PDF if Cable)
+  /// Print Test Slip (ESC/POS over Bluetooth or WiFi)
   Future<bool> printTestReceipt() async {
     if (isBluetooth) {
       if (_selectedBtDevice == null && _availableBtDevices.isNotEmpty) {
@@ -365,129 +480,25 @@ class PrinterService extends ChangeNotifier {
         connectionType: 'Bluetooth Thermal (ESC/POS)',
       );
       return await printEscPosBytes(bytes);
-    }
-
-    // Cable Print Test Slip fallback
-    return await _printTestReceiptPdf();
-  }
-
-  Future<bool> _printTestReceiptPdf() async {
-    try {
-      final pdf = pw.Document();
-      final now = DateTime.now();
-      final format = pageFormat;
-      final isCompact = is58mm;
-
-      pdf.addPage(
-        pw.Page(
-          pageFormat: format,
-          margin: pw.EdgeInsets.all(isCompact ? 6 : 12),
-          build: (pw.Context context) {
-            return pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-              children: [
-                pw.Center(
-                  child: pw.Text(
-                    'CHEMBIKKAL FOOD COURT',
-                    style: pw.TextStyle(
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: isCompact ? 12 : 16,
-                    ),
-                  ),
-                ),
-                pw.Center(
-                  child: pw.Text(
-                    'Printer Diagnostic & Test Slip (Cable)',
-                    style: pw.TextStyle(fontSize: isCompact ? 8 : 10, color: PdfColors.grey700),
-                  ),
-                ),
-                pw.SizedBox(height: 6),
-                pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-                pw.SizedBox(height: 4),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Configured Width:', style: pw.TextStyle(fontSize: isCompact ? 8 : 10)),
-                    pw.Text(_paperSize, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: isCompact ? 8 : 10)),
-                  ],
-                ),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Selected Printer:', style: pw.TextStyle(fontSize: isCompact ? 8 : 10)),
-                    pw.Expanded(
-                      child: pw.Text(
-                        _selectedSystemPrinter?.name ?? 'System Default',
-                        textAlign: pw.TextAlign.right,
-                        style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: isCompact ? 8 : 10),
-                      ),
-                    ),
-                  ],
-                ),
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Timestamp:', style: pw.TextStyle(fontSize: isCompact ? 8 : 10)),
-                    pw.Text(Formatters.formatDateTime(now), style: pw.TextStyle(fontSize: isCompact ? 8 : 10)),
-                  ],
-                ),
-                pw.SizedBox(height: 6),
-                pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-                pw.SizedBox(height: 6),
-                pw.Center(
-                  child: pw.Text(
-                    'CABLE PRINTER CONNECTION OK',
-                    style: pw.TextStyle(
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: isCompact ? 10 : 13,
-                    ),
-                  ),
-                ),
-                pw.SizedBox(height: 8),
-                pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
-                pw.SizedBox(height: 8),
-                pw.Center(
-                  child: pw.Text(
-                    '*** END OF TEST PRINT ***',
-                    style: pw.TextStyle(fontSize: isCompact ? 8 : 9, fontWeight: pw.FontWeight.bold),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+    } else {
+      final devName = 'WiFi Thermal Printer ($_wifiIp:$_wifiPort)';
+      final bytes = EscPosBuilder.buildTestTicket(
+        is58mm: is58mm,
+        printerName: devName,
+        connectionType: 'WiFi / Ethernet Network (Port $_wifiPort)',
       );
-
-      if (_selectedSystemPrinter != null) {
-        return await Printing.directPrintPdf(
-          printer: _selectedSystemPrinter!,
-          onLayout: (format) async => pdf.save(),
-          name: 'CFC_Printer_Test.pdf',
-        );
-      } else {
-        return await Printing.layoutPdf(
-          onLayout: (format) async => pdf.save(),
-          name: 'CFC_Printer_Test.pdf',
-        );
-      }
-    } catch (_) {
-      return false;
+      return await printEscPosBytes(bytes);
     }
   }
 
   /// High level Bill Print:
-  /// Uses ESC/POS stream directly to thermal printer if Bluetooth,
-  /// or falls back to system printer if Cable
+  /// Uses ESC/POS stream directly to thermal printer (Bluetooth or WiFi)
   Future<bool> printBill(Bill bill, {String restaurantName = 'CFC FOOD COURT'}) async {
-    if (isBluetooth) {
-      final bytes = EscPosBuilder.buildBillTicket(
-        bill,
-        is58mm: is58mm,
-        restaurantName: restaurantName,
-      );
-      final ok = await printEscPosBytes(bytes);
-      if (ok) return true;
-    }
-    return false;
+    final bytes = EscPosBuilder.buildBillTicket(
+      bill,
+      is58mm: is58mm,
+      restaurantName: restaurantName,
+    );
+    return await printEscPosBytes(bytes);
   }
 }

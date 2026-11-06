@@ -8,6 +8,7 @@ import '../widgets/category_selector_bar.dart';
 import '../widgets/mobile_cart_sticky_bar.dart';
 import '../widgets/pos_context_header.dart';
 import '../widgets/product_card.dart';
+import '../widgets/product_card_skeleton.dart';
 import '../widgets/shop_selector_bar.dart';
 
 class PosScreen extends StatelessWidget {
@@ -116,7 +117,11 @@ class PosScreen extends StatelessWidget {
     final products = pos.filteredProducts;
 
     if (pos.isLoading && products.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+      return ProductGridSkeleton(
+        crossAxisCount: crossAxisCount,
+        childAspectRatio: 1.05,
+        padding: const EdgeInsets.all(16),
+      );
     }
 
     if (products.isEmpty) {
@@ -126,35 +131,43 @@ class PosScreen extends StatelessWidget {
     final shopIndex = pos.shops.indexWhere((s) => s.id == pos.selectedShop?.id);
     final shopColor = AppTheme.getShopColor(shopIndex >= 0 ? shopIndex : 0);
 
-    return GridView.builder(
-      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.all(16),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: crossAxisCount,
-        childAspectRatio: 1.05,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-      ),
-      itemCount: products.length,
-      itemBuilder: (context, index) {
-        final product = products[index];
-        final inCartItem = pos.cart.cast<dynamic>().firstWhere(
-              (i) => i.productId == product.id,
-              orElse: () => null,
-            );
-        final inCartCount = inCartItem != null ? (inCartItem.quantity as int) : 0;
-        final inCartIndex = inCartItem != null ? pos.cart.indexOf(inCartItem) : -1;
-        final canDecrease = inCartIndex >= 0 && pos.canDecreaseQuantity(inCartIndex);
-
-        return ProductCard(
-          product: product,
-          shopColor: shopColor,
-          inCartCount: inCartCount,
-          onAdd: () => pos.addToCart(product),
-          onRemove: canDecrease ? () => pos.updateItemQuantity(inCartIndex, -1) : null,
-        );
+    return RefreshIndicator(
+      onRefresh: () async {
+        await pos.loadProducts();
+        await pos.loadShops();
+        await pos.loadTables();
       },
+      color: AppTheme.primary,
+      child: GridView.builder(
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.all(16),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount,
+          childAspectRatio: 1.05,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+        ),
+        itemCount: products.length,
+        itemBuilder: (context, index) {
+          final product = products[index];
+          final inCartItem = pos.cart.cast<dynamic>().firstWhere(
+                (i) => i.productId == product.id,
+                orElse: () => null,
+              );
+          final inCartCount = inCartItem != null ? (inCartItem.quantity as int) : 0;
+          final inCartIndex = inCartItem != null ? pos.cart.indexOf(inCartItem) : -1;
+          final canDecrease = inCartIndex >= 0 && pos.canDecreaseQuantity(inCartIndex);
+
+          return ProductCard(
+            product: product,
+            shopColor: shopColor,
+            inCartCount: inCartCount,
+            onAdd: () => pos.addToCart(product),
+            onRemove: canDecrease ? () => pos.updateItemQuantity(inCartIndex, -1) : null,
+          );
+        },
+      ),
     );
   }
 
@@ -165,7 +178,11 @@ class PosScreen extends StatelessWidget {
     final products = pos.filteredProducts;
 
     if (pos.isLoading && products.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: AppTheme.primary));
+      return const ProductGridSkeleton(
+        crossAxisCount: 2,
+        childAspectRatio: 0.98,
+        padding: EdgeInsets.fromLTRB(12, 6, 12, 32),
+      );
     }
 
     if (products.isEmpty) {
@@ -175,35 +192,43 @@ class PosScreen extends StatelessWidget {
     final shopIndex = pos.shops.indexWhere((s) => s.id == pos.selectedShop?.id);
     final shopColor = AppTheme.getShopColor(shopIndex >= 0 ? shopIndex : 0);
 
-    return GridView.builder(
-      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 32),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        childAspectRatio: 0.98,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-      ),
-      itemCount: products.length,
-      itemBuilder: (context, index) {
-        final product = products[index];
-        final inCartItem = pos.cart.cast<dynamic>().firstWhere(
-              (i) => i.productId == product.id,
-              orElse: () => null,
-            );
-        final inCartCount = inCartItem != null ? (inCartItem.quantity as int) : 0;
-        final inCartIndex = inCartItem != null ? pos.cart.indexOf(inCartItem) : -1;
-        final canDecrease = inCartIndex >= 0 && pos.canDecreaseQuantity(inCartIndex);
-
-        return ProductCard(
-          product: product,
-          shopColor: shopColor,
-          inCartCount: inCartCount,
-          onAdd: () => pos.addToCart(product),
-          onRemove: canDecrease ? () => pos.updateItemQuantity(inCartIndex, -1) : null,
-        );
+    return RefreshIndicator(
+      onRefresh: () async {
+        await pos.loadProducts();
+        await pos.loadShops();
+        await pos.loadTables();
       },
+      color: AppTheme.primary,
+      child: GridView.builder(
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 32),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          childAspectRatio: 0.98,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+        ),
+        itemCount: products.length,
+        itemBuilder: (context, index) {
+          final product = products[index];
+          final inCartItem = pos.cart.cast<dynamic>().firstWhere(
+                (i) => i.productId == product.id,
+                orElse: () => null,
+              );
+          final inCartCount = inCartItem != null ? (inCartItem.quantity as int) : 0;
+          final inCartIndex = inCartItem != null ? pos.cart.indexOf(inCartItem) : -1;
+          final canDecrease = inCartIndex >= 0 && pos.canDecreaseQuantity(inCartIndex);
+
+          return ProductCard(
+            product: product,
+            shopColor: shopColor,
+            inCartCount: inCartCount,
+            onAdd: () => pos.addToCart(product),
+            onRemove: canDecrease ? () => pos.updateItemQuantity(inCartIndex, -1) : null,
+          );
+        },
+      ),
     );
   }
 
@@ -272,9 +297,9 @@ class PosScreen extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.surfaceBorder, width: 0.8),
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
       ),
       child: Row(
         children: [
@@ -300,7 +325,7 @@ class PosScreen extends StatelessWidget {
               onDropdownTap: () => _showMobileTablePickerSheet(context, pos),
             ),
           ),
-          const SizedBox(width: 3),
+          const SizedBox(width: 2),
           // Walkin
           Expanded(
             child: _buildModePill(
@@ -312,7 +337,7 @@ class PosScreen extends StatelessWidget {
               onTap: () => pos.setOrderType(OrderType.walkIn),
             ),
           ),
-          const SizedBox(width: 3),
+          const SizedBox(width: 2),
           // Parcel
           Expanded(
             child: _buildModePill(
@@ -324,7 +349,7 @@ class PosScreen extends StatelessWidget {
               onTap: () => pos.setOrderType(OrderType.parcel),
             ),
           ),
-          const SizedBox(width: 3),
+          const SizedBox(width: 2),
           // Delivery
           Expanded(
             child: _buildModePill(
@@ -357,17 +382,22 @@ class PosScreen extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(8),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6.5),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryLight : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: isSelected ? AppTheme.primary : Colors.transparent,
-              width: 1,
-            ),
+            color: isSelected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: isSelected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x060F172A),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -377,16 +407,17 @@ class PosScreen extends StatelessWidget {
                 size: 13,
                 color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
               ),
-              const SizedBox(width: 3),
+              const SizedBox(width: 4),
               Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                    color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                    fontSize: 11,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                    color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
+                    letterSpacing: -0.1,
                   ),
                 ),
               ),
@@ -397,7 +428,7 @@ class PosScreen extends StatelessWidget {
                   child: const Icon(
                     Icons.arrow_drop_down_rounded,
                     size: 16,
-                    color: AppTheme.primary,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
               ],
@@ -454,6 +485,19 @@ class PosScreen extends StatelessWidget {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () {
+                          if (isOccupied && (pos.currentActiveOrderId == null || table.activeOrderId != pos.currentActiveOrderId)) {
+                            final m = ScaffoldMessenger.of(context);
+                            m.clearSnackBars();
+                            m.showSnackBar(
+                              SnackBar(
+                                content: Text('${table.tableName} is occupied by Order #${table.displayOrderNumber.isNotEmpty ? table.displayOrderNumber : (table.activeOrderNumber ?? "Active")}. Select another table or edit that order in Active Orders.'),
+                                backgroundColor: Colors.orange.shade900,
+                                duration: const Duration(milliseconds: 2200),
+                                showCloseIcon: true,
+                              ),
+                            );
+                            return;
+                          }
                           pos.selectTable(table);
                           Navigator.pop(sheetCtx);
                         },

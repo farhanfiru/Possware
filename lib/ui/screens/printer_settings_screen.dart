@@ -11,27 +11,49 @@ class PrinterSettingsScreen extends StatefulWidget {
 
 class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   final PrinterService _printerService = PrinterService();
+  late final TextEditingController _ipController;
+  late final TextEditingController _portController;
   bool _isTesting = false;
+  bool _isTestingWifi = false;
 
   @override
   void initState() {
     super.initState();
+    _ipController = TextEditingController(text: _printerService.wifiIp);
+    _portController = TextEditingController(text: _printerService.wifiPort.toString());
     _printerService.addListener(_onServiceUpdate);
-    if (_printerService.isBluetooth) {
-      _printerService.scanBluetoothPrinters();
-    } else {
-      _printerService.scanSystemPrinters();
-    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_printerService.isBluetooth) {
+        if (_printerService.availableBtDevices.isEmpty && !_printerService.isBtScanning) {
+          _printerService.scanBluetoothPrinters();
+        }
+      } else {
+        if (!_printerService.isWifiConnected) {
+          _printerService.testWifiConnection();
+        }
+      }
+    });
   }
 
   @override
   void dispose() {
+    _ipController.dispose();
+    _portController.dispose();
     _printerService.removeListener(_onServiceUpdate);
     super.dispose();
   }
 
   void _onServiceUpdate() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      if (_ipController.text != _printerService.wifiIp && !_isTestingWifi) {
+        _ipController.text = _printerService.wifiIp;
+      }
+      if (_portController.text != _printerService.wifiPort.toString() && !_isTestingWifi) {
+        _portController.text = _printerService.wifiPort.toString();
+      }
+      setState(() {});
+    }
   }
 
   Future<void> _handleTestPrint() async {
@@ -39,15 +61,53 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     final success = await _printerService.printTestReceipt();
     if (mounted) {
       setState(() => _isTesting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
         SnackBar(
+          behavior: SnackBarBehavior.floating,
+          dismissDirection: DismissDirection.horizontal,
+          showCloseIcon: true,
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           content: Text(
             success
-                ? 'Test slip sent directly to thermal printer via ESC/POS!'
+                ? (_printerService.isBluetooth
+                    ? 'Test slip sent directly to Bluetooth thermal printer!'
+                    : 'Test slip sent directly to WiFi printer (${_printerService.wifiIp})!')
                 : (_printerService.errorMessage ?? 'Test print failed or dialogue cancelled.'),
           ),
           backgroundColor: success ? AppTheme.cashGreen : AppTheme.primary,
-          duration: const Duration(seconds: 3),
+          duration: const Duration(milliseconds: 2200),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleTestWifi() async {
+    setState(() => _isTestingWifi = true);
+    final targetIp = _ipController.text.trim();
+    final targetPort = int.tryParse(_portController.text.trim()) ?? 9100;
+
+    await _printerService.setWifiConfig(targetIp, targetPort);
+    final ok = await _printerService.testWifiConnection(ip: targetIp, port: targetPort);
+
+    if (mounted) {
+      setState(() => _isTestingWifi = false);
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          dismissDirection: DismissDirection.horizontal,
+          showCloseIcon: true,
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          content: Text(
+            ok
+                ? '✓ Success! Connected to WiFi printer at $targetIp:$targetPort.'
+                : (_printerService.errorMessage ?? 'Failed to reach printer at $targetIp:$targetPort.'),
+          ),
+          backgroundColor: ok ? AppTheme.cashGreen : Colors.red.shade700,
+          duration: const Duration(milliseconds: 2200),
         ),
       );
     }
@@ -93,7 +153,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                     if (isBluetooth) {
                       _printerService.scanBluetoothPrinters();
                     } else {
-                      _printerService.scanSystemPrinters();
+                      _printerService.scanLocalNetworkPrinters();
                     }
                   },
           ),
@@ -138,10 +198,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                   ),
                 ],
 
-                // Section 1: Choose Printer Connection Mode (Bluetooth vs Cable)
+                // Section 1: Choose Printer Connection Mode (Bluetooth vs WiFi)
                 _buildSectionHeader(
                   title: '1. Printer Connection Interface',
-                  subtitle: 'Select whether your thermal printer connects via Bluetooth or USB Cable.',
+                  subtitle: 'Select Bluetooth for direct device pairing, or WiFi if printer is cabled to your Wi-Fi router.',
                   icon: Icons.settings_input_composite_rounded,
                 ),
                 const SizedBox(height: 10),
@@ -150,7 +210,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                     Expanded(
                       child: _buildChoiceCard(
                         title: 'Bluetooth Thermal',
-                        subtitle: 'Wireless Direct ESC/POS\n(POS-58, POS-80, Portable)',
+                        subtitle: 'Direct Wireless BT\n(ESC/POS Hardware)',
                         icon: Icons.bluetooth_rounded,
                         isSelected: isBluetooth,
                         onTap: () => _printerService.setConnectionType(PrinterConnectionType.bluetooth),
@@ -159,11 +219,11 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: _buildChoiceCard(
-                        title: 'Cable / USB',
-                        subtitle: 'Wired POS Printer\n(Epson, TVS, System Print)',
-                        icon: Icons.usb_rounded,
+                        title: 'WiFi / Ethernet',
+                        subtitle: 'Router / Modem Cable\n(Direct ESC/POS • Port 9100)',
+                        icon: Icons.wifi_rounded,
                         isSelected: !isBluetooth,
-                        onTap: () => _printerService.setConnectionType(PrinterConnectionType.cable),
+                        onTap: () => _printerService.setConnectionType(PrinterConnectionType.wifi),
                       ),
                     ),
                   ],
@@ -173,7 +233,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
 
                 // Section 2: Choose Paper Width (58mm vs 80mm)
                 _buildSectionHeader(
-                  title: isBluetooth ? '2. Bluetooth Paper Roll Width' : '2. Paper Roll Width',
+                  title: '2. Paper Roll Width',
                   subtitle: 'Select the thermal paper roll width installed in your printer.',
                   icon: Icons.aspect_ratio_rounded,
                 ),
@@ -208,7 +268,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                 if (isBluetooth) ...[
                   _buildBluetoothDevicesSection(context),
                 ] else ...[
-                  _buildCableDevicesSection(context),
+                  _buildWifiDevicesSection(context),
                 ],
 
                 const SizedBox(height: 24),
@@ -279,39 +339,34 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               ] else if (devices.isEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: const BoxDecoration(
-                          color: AppTheme.primaryLight,
-                          shape: BoxShape.circle,
+                  child: Center(
+                    child: Column(
+                      children: [
+                        const Icon(Icons.bluetooth_disabled_rounded, size: 32, color: AppTheme.primary),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No Paired Bluetooth Printers Found',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                         ),
-                        child: const Icon(Icons.bluetooth_disabled_rounded, size: 30, color: AppTheme.primary),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No Bluetooth Printers Found',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        '1. Turn on your thermal printer.\n2. Open your tablet\'s Bluetooth settings and Pair with the printer (PIN is usually 0000 or 1234).\n3. Tap "Scan Paired" below.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, height: 1.4),
-                      ),
-                      const SizedBox(height: 14),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Please turn ON your printer and pair it in Android Bluetooth Settings first.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                         ),
-                        onPressed: () => _printerService.scanBluetoothPrinters(),
-                        icon: const Icon(Icons.refresh_rounded, size: 16),
-                        label: const Text('Scan Paired Devices', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+                        const SizedBox(height: 14),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primary,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: () => _printerService.scanBluetoothPrinters(),
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('Refresh List', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ] else ...[
@@ -326,20 +381,14 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                     final isThisConnected = isThisSelected && isConnected;
 
                     return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                       leading: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
                           color: isThisConnected
                               ? AppTheme.cashGreenBg
-                              : (isThisSelected ? AppTheme.primaryLight : AppTheme.surfaceLight),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isThisConnected
-                                ? AppTheme.cashGreen
-                                : (isThisSelected ? AppTheme.primary : AppTheme.surfaceBorder),
-                            width: 0.8,
-                          ),
+                              : (isThisSelected ? AppTheme.primaryLight : const Color(0xFFF1F5F9)),
+                          shape: BoxShape.circle,
                         ),
                         child: Icon(
                           Icons.print_rounded,
@@ -421,25 +470,27 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
   }
 
   // --------------------------------------------------------------------------
-  // Cable Devices Section
+  // WiFi / Ethernet Network Devices Section
   // --------------------------------------------------------------------------
-  Widget _buildCableDevicesSection(BuildContext context) {
-    final printers = _printerService.availableSystemPrinters;
-    final selectedPrinter = _printerService.selectedSystemPrinter;
-    final isScanning = _printerService.isSystemScanning;
+  Widget _buildWifiDevicesSection(BuildContext context) {
+    final isConnected = _printerService.isWifiConnected;
+    final isScanning = _printerService.isWifiScanning;
+    final discoveredIps = _printerService.discoveredIps;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSectionHeader(
-          title: '3. Connected Cable / System Printers',
-          subtitle: 'Select the wired USB printer connected to this device.',
-          icon: Icons.usb_rounded,
+          title: '3. WiFi / Ethernet Network Thermal Printer',
+          subtitle: 'Connect your thermal printer to your Wi-Fi router with an Ethernet cable, and enter its IP address below.',
+          icon: Icons.router_rounded,
           trailing: TextButton.icon(
-            onPressed: isScanning ? null : () => _printerService.scanSystemPrinters(),
-            icon: const Icon(Icons.refresh_rounded, size: 16, color: AppTheme.primary),
+            onPressed: isScanning ? null : () => _printerService.scanLocalNetworkPrinters(),
+            icon: isScanning
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary))
+                : const Icon(Icons.radar_rounded, size: 16, color: AppTheme.primary),
             label: Text(
-              isScanning ? 'Scanning...' : 'Scan USB',
+              isScanning ? 'Detecting...' : 'Detect Printers',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppTheme.primary),
             ),
           ),
@@ -447,79 +498,215 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         const SizedBox(height: 10),
 
         Container(
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: AppTheme.surface,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: AppTheme.surfaceBorder, width: 0.9),
           ),
-          child: printers.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    children: [
-                      const Icon(Icons.print_disabled_rounded, size: 30, color: AppTheme.primary),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No Cable Printers Detected',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Connect your printer with a USB OTG cable or configure system print services.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      ),
-                      const SizedBox(height: 14),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        onPressed: () => _printerService.scanSystemPrinters(),
-                        icon: const Icon(Icons.refresh_rounded, size: 16),
-                        label: const Text('Rescan USB', style: TextStyle(fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Connection Status Indicator Badge
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isConnected ? const Color(0xFFF0FDF4) : const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isConnected ? const Color(0xFF86EFAC) : const Color(0xFFFDE68A),
                   ),
-                )
-              : ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: printers.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1, color: AppTheme.surfaceBorder),
-                  itemBuilder: (context, index) {
-                    final p = printers[index];
-                    final isSelected = selectedPrinter != null && selectedPrinter.name == p.name;
-
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      leading: Icon(
-                        Icons.print_rounded,
-                        color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
-                      ),
-                      title: Text(
-                        p.name,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isConnected ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                      size: 18,
+                      color: isConnected ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isConnected
+                            ? 'Printer Reachable at ${_printerService.wifiIp}:${_printerService.wifiPort}'
+                            : 'Untested or Offline • Enter IP address & tap "Test Connection"',
                         style: TextStyle(
-                          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                          fontSize: 14,
-                          color: isSelected ? AppTheme.primary : AppTheme.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isConnected ? const Color(0xFF16A34A) : const Color(0xFFD97706),
                         ),
                       ),
-                      subtitle: Text(
-                        p.url.isNotEmpty ? p.url : 'System Port / USB',
-                        style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                      ),
-                      trailing: isSelected
-                          ? const Icon(Icons.check_circle_rounded, color: AppTheme.primary, size: 20)
-                          : OutlinedButton(
-                              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                              onPressed: () => _printerService.selectPrinter(p),
-                              child: const Text('Select', style: TextStyle(fontSize: 11)),
-                            ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // IP & Port Input Fields
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _ipController,
+                      keyboardType: TextInputType.text,
+                      decoration: InputDecoration(
+                        labelText: 'Printer IP Address',
+                        hintText: 'e.g. 192.168.1.100',
+                        prefixIcon: const Icon(Icons.lan_rounded, size: 20),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 1,
+                    child: TextField(
+                      controller: _portController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Port',
+                        hintText: '9100',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 12),
+
+              // Action Buttons: Test Connection & Save
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: _isTestingWifi ? null : _handleTestWifi,
+                      icon: _isTestingWifi
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.network_check_rounded, size: 18),
+                      label: Text(
+                        _isTestingWifi ? 'Connecting...' : 'Test & Save Connection',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              // Discovered Printers List (if any)
+              if (discoveredIps.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Detected Network Printers:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: discoveredIps.map((ip) {
+                    final isCurrent = _ipController.text.trim() == ip;
+                    return ActionChip(
+                      avatar: Icon(Icons.print_rounded, size: 14, color: isCurrent ? Colors.white : AppTheme.primary),
+                      label: Text(ip, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isCurrent ? Colors.white : AppTheme.textPrimary)),
+                      backgroundColor: isCurrent ? AppTheme.primary : AppTheme.primaryLight,
+                      onPressed: () {
+                        setState(() => _ipController.text = ip);
+                        _handleTestWifi();
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+
+              const SizedBox(height: 14),
+
+              // Quick IP Presets
+              const Text(
+                'Common Default IP Presets:',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: ['192.168.1.100', '192.168.1.199', '192.168.1.200', '192.168.0.100', '192.168.0.199'].map((preset) {
+                  return InkWell(
+                    onTap: () {
+                      setState(() => _ipController.text = preset);
+                      _handleTestWifi();
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Text(
+                        preset,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Educational Helper Box
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.lightbulb_outline_rounded, size: 18, color: Color(0xFF2563EB)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'How to find your printer’s IP address:',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            '1. Turn OFF the thermal printer.\n'
+                            '2. Press and hold the FEED button.\n'
+                            '3. Turn ON the power switch while holding FEED for 3 seconds, then release.\n'
+                            '4. The printer will print a Self-Test receipt showing its exact IP address!',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF64748B), height: 1.35),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -563,8 +750,8 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                     const SizedBox(height: 2),
                     Text(
                       isBluetooth
-                          ? 'Prints directly to thermal roll using ESC/POS commands (no PDF).'
-                          : 'Sends test diagnostic slip to wired system printer.',
+                          ? 'Prints directly to thermal roll using ESC/POS Bluetooth commands.'
+                          : 'Prints directly to thermal roll over WiFi / Ethernet (Port 9100).',
                       style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                     ),
                   ],

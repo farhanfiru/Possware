@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/receipt_printer.dart';
+import '../../core/services/local_storage_service.dart';
 import '../../data/models/bill.dart';
 import '../../providers/pos_provider.dart';
 import '../widgets/bill_receipt_dialog.dart';
@@ -19,7 +20,8 @@ class PaymentCounterScreen extends StatefulWidget {
 
 class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
   String _searchQuery = '';
-  String _selectedFilter = 'UNPAID'; // 'UNPAID', 'APPROVALS'
+  String _selectedFilter = 'UNPAID'; // 'UNPAID' or 'PAID'
+  final Set<String> _printingBillIds = {};
 
   @override
   Widget build(BuildContext context) {
@@ -40,15 +42,13 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                 _buildTopBar(context, pos, isMobile),
                 const SizedBox(height: 12),
 
-                // 2. Filter Pills: UNPAID (Default), ALL, PAID, APPROVALS
+                // 2. Filter Pills: UNPAID, PAID TODAY
                 _buildFilterPills(pos),
                 const SizedBox(height: 14),
 
-                // 3. Bills List or Approvals List
+                // 3. Bills List
                 Expanded(
-                  child: _selectedFilter == 'APPROVALS'
-                      ? _buildApprovalsList(context, pos, isMobile)
-                      : _buildBillsList(context, pos, isMobile),
+                  child: _buildBillsList(context, pos, isMobile),
                 ),
               ],
             ),
@@ -77,24 +77,23 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  'Collect bill payments • Cash, GPay & Split',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                const Text(
+                  'Print bill & collect payment • Cash, GPay & Split',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
               ],
             ),
             IconButton(
               icon: const Icon(Icons.refresh_rounded, size: 22, color: AppTheme.textPrimary),
-              tooltip: 'Refresh',
+              tooltip: 'Refresh Bills',
               onPressed: () {
                 pos.loadRecentBills();
-                pos.loadPendingApprovals();
               },
             ),
           ],
         ),
         const SizedBox(height: 10),
-        // Modern Capsule Search Bar
+        // Search Bar
         Container(
           decoration: BoxDecoration(
             color: Colors.white,
@@ -129,8 +128,9 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
   }
 
   Widget _buildFilterPills(PosProvider pos) {
+    final allCount = pos.todayBills.length;
     final unpaidCount = pos.unpaidBills.length;
-    final approvalCount = pos.pendingApprovals.length;
+    final paidCount = pos.paidBills.length;
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -140,12 +140,9 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
         children: [
           _buildFilterChip('UNPAID', 'Unpaid ($unpaidCount)', isAlert: unpaidCount > 0),
           const SizedBox(width: 8),
-          _buildFilterChip(
-            'APPROVALS',
-            'My Requests ($approvalCount)',
-            isAlert: pos.pendingApprovals.any((r) => r.isPending),
-          ),
-          const SizedBox(width: 16),
+          _buildFilterChip('PAID', 'Paid Today ($paidCount)'),
+          const SizedBox(width: 8),
+          _buildFilterChip('ALL', 'All Bills ($allCount)'),
         ],
       ),
     );
@@ -156,41 +153,66 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
 
     return InkWell(
       onTap: () => setState(() => _selectedFilter = key),
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected
-              ? AppTheme.primary
-              : (isAlert ? AppTheme.primaryLight : AppTheme.surfaceLight),
-          borderRadius: BorderRadius.circular(22),
+          color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected
-                ? AppTheme.primary
-                : (isAlert ? AppTheme.primaryBorder : Colors.transparent),
+            color: isSelected ? const Color(0xFF0F172A) : Colors.transparent,
             width: 1,
           ),
-          boxShadow: isSelected ? AppTheme.shadowGlow : AppTheme.shadowSoft,
+          boxShadow: isSelected
+              ? const [
+                  BoxShadow(
+                    color: Color(0x180F172A),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
+                  ),
+                ]
+              : null,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-            color: isSelected
-                ? Colors.white
-                : (isAlert ? AppTheme.primary : AppTheme.textSecondary),
-            letterSpacing: 0.2,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isAlert && !isSelected) ...[
+              Container(
+                width: 6,
+                height: 6,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE11D48),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? Colors.white : const Color(0xFF475569),
+                letterSpacing: 0.1,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
   Widget _buildBillsList(BuildContext context, PosProvider pos, bool isMobile) {
-    List<Bill> bills = pos.unpaidBills;
+    List<Bill> bills;
+    if (_selectedFilter == 'PAID') {
+      bills = pos.paidBills;
+    } else if (_selectedFilter == 'ALL') {
+      bills = pos.todayBills;
+    } else {
+      bills = pos.unpaidBills;
+    }
 
     if (_searchQuery.isNotEmpty) {
       bills = bills.where((b) {
@@ -200,53 +222,85 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
         final table = (b.tableDisplay ?? '').toLowerCase();
         final cName = (b.customerName ?? '').toLowerCase();
         final cPhone = (b.customerPhone ?? '').toLowerCase();
+        final itemMatch = b.items.any((i) => i.productName.toLowerCase().contains(_searchQuery));
 
         return bNum.contains(_searchQuery) ||
             dispNum.contains(_searchQuery) ||
             oNum.contains(_searchQuery) ||
             table.contains(_searchQuery) ||
             cName.contains(_searchQuery) ||
-            cPhone.contains(_searchQuery);
-
+            cPhone.contains(_searchQuery) ||
+            itemMatch;
       }).toList();
     }
 
-    if (bills.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.check_circle_outline_rounded,
-              size: 48,
-              color: AppTheme.textMuted,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              _searchQuery.isNotEmpty
-                  ? 'No unpaid bills matching your search.'
-                  : 'No unpaid bills! All payments are up to date.',
-              style: const TextStyle(fontSize: 14, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return ListView.separated(
-      physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.only(top: 4, bottom: 40),
-      itemCount: bills.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final bill = bills[index];
-        return _buildBillCard(context, pos, bill, isMobile);
+    return RefreshIndicator(
+      onRefresh: () async {
+        await pos.loadRecentBills();
       },
+      color: AppTheme.primary,
+      child: bills.isEmpty
+          ? LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _selectedFilter == 'PAID' ? Icons.receipt_long_outlined : Icons.check_circle_outline_rounded,
+                          size: 48,
+                          color: AppTheme.textMuted,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _searchQuery.isNotEmpty
+                              ? 'No bills matching your search.'
+                              : (_selectedFilter == 'PAID'
+                                  ? 'No bills paid today yet.'
+                                  : 'No unpaid bills! All payments are clear.'),
+                          style: const TextStyle(fontSize: 14, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : ListView.separated(
+              physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.only(top: 4, bottom: 40),
+              itemCount: bills.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final bill = bills[index];
+                return _buildBillCard(context, pos, bill, isMobile);
+              },
+            ),
     );
   }
 
   Widget _buildBillCard(BuildContext context, PosProvider pos, Bill bill, bool isMobile) {
+    final isPrinting = _printingBillIds.contains(bill.id);
+
+    final List<String> itemDescriptions = [];
+    if (bill.items.isNotEmpty) {
+      for (final item in bill.items) {
+        itemDescriptions.add('${item.productName} × ${item.quantity}');
+      }
+    } else if (bill.orderId.isNotEmpty) {
+      final matchedOrd = pos.activeOrders.where((o) => o.id == bill.orderId).firstOrNull ??
+          LocalStorageService().getOrders().where((o) => o.id == bill.orderId).firstOrNull;
+      if (matchedOrd != null && matchedOrd.items.isNotEmpty) {
+        for (final item in matchedOrd.items) {
+          itemDescriptions.add('${item.productName} × ${item.quantity}');
+        }
+      }
+    }
+
     Color statusBg = Colors.orange.shade50;
     Color statusText = Colors.orange.shade900;
     String statusLabel = 'UNPAID';
@@ -259,49 +313,44 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
       statusBg = Colors.amber.shade50;
       statusText = Colors.amber.shade900;
       statusLabel = 'PARTIALLY PAID';
-    } else if (bill.isVoidPending) {
-      statusBg = Colors.purple.shade50;
-      statusText = Colors.purple.shade900;
-      statusLabel = 'VOID PENDING';
-    } else if (bill.isRefundPending) {
-      statusBg = Colors.red.shade50;
-      statusText = Colors.red.shade900;
-      statusLabel = 'REFUND PENDING';
     } else if (bill.isCancelled) {
       statusBg = Colors.grey.shade100;
       statusText = Colors.grey.shade800;
       statusLabel = 'CANCELLED';
-    } else if (bill.isRefunded) {
-      statusBg = Colors.red.shade50;
-      statusText = Colors.red.shade800;
-      statusLabel = 'REFUNDED';
     }
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppTheme.cardBorder, width: 1),
         boxShadow: AppTheme.shadowCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top Row: Bill #, Version, Status Badge
+          // Row 1: Bill #, Revision badge, Status Badge
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Row(
                 children: [
                   Text(
-                    '#${bill.displayBillNumber}',
+                    'Bill #${bill.displayBillNumber}',
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.textPrimary,
                     ),
                   ),
+                  if (bill.hasDifferentOrderNumber) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '(Order #${bill.displayOrderNumber})',
+                      style: const TextStyle(fontSize: 12, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                   if (bill.currentVersion > 1) ...[
                     const SizedBox(width: 8),
                     Container(
@@ -317,6 +366,20 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                       ),
                     ),
                   ],
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () {
+                      showDialog(
+                        context: context,
+                        builder: (_) => BillReceiptDialog(bill: bill),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4.0),
+                      child: Icon(Icons.receipt_long_rounded, size: 16, color: Colors.blueGrey.shade400),
+                    ),
+                  ),
                 ],
               ),
               Container(
@@ -328,7 +391,7 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                 child: Text(
                   statusLabel,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: statusText,
                     letterSpacing: 0.3,
@@ -339,38 +402,39 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
           ),
           const SizedBox(height: 6),
 
-          // Details Row: Table, Order Type, Time
+          // Row 2: Table (if Dine In), Order Type, Created Time
           Row(
             children: [
               if (bill.tableDisplay != null && bill.tableDisplay!.isNotEmpty) ...[
-                const Icon(Icons.table_restaurant_outlined, size: 14, color: AppTheme.primary),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    bill.tableDisplay!,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryLight,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.table_restaurant_rounded, size: 13, color: AppTheme.primary),
+                      const SizedBox(width: 4),
+                      Text(
+                        bill.tableDisplay!,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.primary),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
               ],
               Text(
                 bill.orderType ?? 'Dine In',
-                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
               ),
               if (bill.isParcel && bill.parcelCharge > 0) ...[
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: AppTheme.orderParcel.withAlpha(20),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: AppTheme.orderParcel.withAlpha(70), width: 0.8),
-                  ),
-                  child: Text(
-                    '+ ₹${bill.parcelCharge.toStringAsFixed(0)} Pack',
-                    style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppTheme.orderParcel),
-                  ),
+                Text(
+                  '+ ₹${bill.parcelCharge.toStringAsFixed(0)} Pack',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.orderParcel),
                 ),
               ],
               const Spacer(),
@@ -382,84 +446,104 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
           ),
 
           if (bill.customerName != null || bill.customerPhone != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Customer: ${bill.customerName ?? ''} ${bill.customerPhone != null ? '(${bill.customerPhone})' : ''}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                const Icon(Icons.person_outline_rounded, size: 13, color: AppTheme.textMuted),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '${bill.customerName ?? ''} ${bill.customerPhone != null ? '(${bill.customerPhone})' : ''}'.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          if (bill.deliveryAddress != null && bill.deliveryAddress!.trim().isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Row(
+              children: [
+                const Icon(Icons.location_on_outlined, size: 13, color: AppTheme.primary),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    bill.deliveryAddress!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: AppTheme.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          // Items Summary Description
+          if (itemDescriptions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: itemDescriptions.map((desc) {
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
+                    ),
+                    child: Text(
+                      desc,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E293B),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
             ),
           ],
 
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
+            padding: EdgeInsets.symmetric(vertical: 10),
             child: Divider(height: 1),
           ),
 
-          // Financial Amounts & Actions (Responsive for Mobile & Desktop)
+          // Row 3: Financial Details & Action Controls
           if (isMobile) ...[
+            // Mobile layout
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       'TOTAL: ${Formatters.currency(bill.totalAmount)}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppTheme.textPrimary),
                     ),
                     if (!bill.isPaid && bill.remainingAmount > 0)
                       Text(
                         'Due: ${Formatters.currency(bill.remainingAmount)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.primary,
-                        ),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
                       ),
                   ],
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.print_outlined, size: 20),
-                      tooltip: 'Preview & Reprint Receipt',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        showDialog(
-                          context: context,
-                          builder: (_) => BillReceiptDialog(bill: bill),
-                        );
-                      },
-                    ),
-                    PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert_rounded, size: 20, color: AppTheme.textSecondary),
-                      onSelected: (action) => _handleBillMenuAction(context, pos, bill, action),
-                      itemBuilder: (context) => [
-                        if (!bill.isPaid && !bill.isCancelled && !bill.isVoidPending)
-                          const PopupMenuItem(
-                            value: 'VOID',
-                            child: Text('Request Void (Cancellation)'),
-                          ),
-                        if (bill.isPaid && !bill.isRefunded && !bill.isRefundPending)
-                          const PopupMenuItem(
-                            value: 'REFUND',
-                            child: Text('Request Refund'),
-                          ),
-                        const PopupMenuItem(
-                          value: 'REPRINT',
-                          child: Text('Reprint Receipt (80mm)'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                // Print bill button
+                _buildPrintBillButton(context, bill, isPrinting),
               ],
             ),
             if (!bill.isPaid && !bill.isCancelled) ...[
@@ -467,33 +551,23 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF15803D),
-                        side: const BorderSide(color: Color(0xFF86EFAC), width: 1.2),
-                        backgroundColor: const Color(0xFFF0FDF4),
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.payments_rounded, size: 14),
-                      label: const Text('Cash', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    child: _buildPayButton(
+                      label: 'Cash',
+                      icon: Icons.payments_rounded,
+                      color: const Color(0xFF15803D),
+                      bgColor: const Color(0xFFF0FDF4),
+                      borderColor: const Color(0xFF86EFAC),
                       onPressed: () => _quickPay(context, pos, bill, 'CASH'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0369A1),
-                        side: const BorderSide(color: Color(0xFF7DD3FC), width: 1.2),
-                        backgroundColor: const Color(0xFFF0F9FF),
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.account_balance_wallet_rounded, size: 14),
-                      label: const Text('GPay', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    child: _buildPayButton(
+                      label: 'GPay',
+                      icon: Icons.account_balance_wallet_rounded,
+                      color: const Color(0xFF0369A1),
+                      bgColor: const Color(0xFFF0F9FF),
+                      borderColor: const Color(0xFF7DD3FC),
                       onPressed: () => _quickPay(context, pos, bill, 'GPAY'),
                     ),
                   ),
@@ -501,14 +575,13 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                   Expanded(
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primary,
+                        backgroundColor: const Color(0xFF0F172A),
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         elevation: 0,
                       ),
-                      child: const Text('Split', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      child: const Text('Split', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                       onPressed: () {
                         showDialog(
                           context: context,
@@ -521,130 +594,68 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
               ),
             ],
           ] else ...[
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
+            // Desktop / Tablet layout
+            Row(
               children: [
-                // Amounts
+                // Financial Info
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       'TOTAL: ${Formatters.currency(bill.totalAmount)}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppTheme.textPrimary),
                     ),
                     if (!bill.isPaid && bill.remainingAmount > 0)
                       Text(
                         'Due: ${Formatters.currency(bill.remainingAmount)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.primary,
-                        ),
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.primary),
                       ),
                   ],
                 ),
+                const Spacer(),
 
-                // Quick Action Buttons
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Receipt Preview / Reprint
-                    IconButton(
-                      icon: const Icon(Icons.print_outlined, size: 20),
-                      tooltip: 'Preview & Reprint Receipt',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        showDialog(
-                          context: context,
-                          builder: (_) => BillReceiptDialog(bill: bill),
-                        );
-                      },
+                // Prominent PRINT BILL Button (Print before payment)
+                _buildPrintBillButton(context, bill, isPrinting),
+                const SizedBox(width: 12),
+
+                // Payment Options (for Unpaid bills)
+                if (!bill.isPaid && !bill.isCancelled) ...[
+                  _buildPayButton(
+                    label: 'Cash',
+                    icon: Icons.payments_rounded,
+                    color: const Color(0xFF15803D),
+                    bgColor: const Color(0xFFF0FDF4),
+                    borderColor: const Color(0xFF86EFAC),
+                    onPressed: () => _quickPay(context, pos, bill, 'CASH'),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildPayButton(
+                    label: 'GPay',
+                    icon: Icons.account_balance_wallet_rounded,
+                    color: const Color(0xFF0369A1),
+                    bgColor: const Color(0xFFF0F9FF),
+                    borderColor: const Color(0xFF7DD3FC),
+                    onPressed: () => _quickPay(context, pos, bill, 'GPAY'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F172A),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      elevation: 0,
                     ),
-
-                    // Quick Action Buttons (1-Tap Cash & GPay for rapid payment collection)
-                    if (!bill.isPaid && !bill.isCancelled) ...[
-                      const SizedBox(width: 4),
-                      // Quick 1-Tap Cash
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF15803D),
-                          side: const BorderSide(color: Color(0xFF86EFAC), width: 1.2),
-                          backgroundColor: const Color(0xFFF0FDF4),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: const Icon(Icons.payments_rounded, size: 14),
-                        label: const Text('Cash', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                        onPressed: () => _quickPay(context, pos, bill, 'CASH'),
-                      ),
-                      const SizedBox(width: 4),
-                      // Quick 1-Tap GPay
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF0369A1),
-                          side: const BorderSide(color: Color(0xFF7DD3FC), width: 1.2),
-                          backgroundColor: const Color(0xFFF0F9FF),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: const Icon(Icons.account_balance_wallet_rounded, size: 14),
-                        label: const Text('GPay', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                        onPressed: () => _quickPay(context, pos, bill, 'GPAY'),
-                      ),
-                      const SizedBox(width: 4),
-                      // More / Split / Custom
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          visualDensity: VisualDensity.compact,
-                          elevation: 0,
-                        ),
-                        child: const Text('Split', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        onPressed: () {
-                          showDialog(
-                            context: context,
-                            builder: (_) => PaymentDialog(bill: bill, posProvider: pos, isSplitOnly: true),
-                          );
-                        },
-                      ),
-                    ],
-
-                    // Void / Refund Request Menu
-                    PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert_rounded, size: 20, color: AppTheme.textSecondary),
-                      onSelected: (action) => _handleBillMenuAction(context, pos, bill, action),
-                      itemBuilder: (context) => [
-                        if (!bill.isPaid && !bill.isCancelled && !bill.isVoidPending)
-                          const PopupMenuItem(
-                            value: 'VOID',
-                            child: Text('Request Void (Cancellation)'),
-                          ),
-                        if (bill.isPaid && !bill.isRefunded && !bill.isRefundPending)
-                          const PopupMenuItem(
-                            value: 'REFUND',
-                            child: Text('Request Refund'),
-                          ),
-                        const PopupMenuItem(
-                          value: 'REPRINT',
-                          child: Text('Reprint Receipt (80mm)'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                    child: const Text('Split / Custom', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (_) => PaymentDialog(bill: bill, posProvider: pos, isSplitOnly: true),
+                      );
+                    },
+                  ),
+                ],
               ],
             ),
           ],
@@ -653,202 +664,87 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     );
   }
 
-  // Void / Refund Requests View (read-only status for staff)
-  Widget _buildApprovalsList(BuildContext context, PosProvider pos, bool isMobile) {
-    final approvals = pos.pendingApprovals;
+  Widget _buildPrintBillButton(BuildContext context, Bill bill, bool isPrinting) {
+    return ElevatedButton.icon(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        elevation: 0,
+      ),
+      icon: isPrinting
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            )
+          : const Icon(Icons.print_rounded, size: 16),
+      label: Text(
+        isPrinting ? 'PRINTING...' : 'PRINT BILL',
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+      ),
+      onPressed: isPrinting ? null : () => _printBillReceipt(context, bill),
+    );
+  }
 
-    if (approvals.isEmpty) {
-      return const Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.task_alt_outlined, size: 48, color: Colors.green),
-            SizedBox(height: 12),
-            Text(
-              'No void or refund requests yet.',
-              style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+  Widget _buildPayButton({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required Color bgColor,
+    required Color borderColor,
+    required VoidCallback onPressed,
+  }) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: color,
+        side: BorderSide(color: borderColor, width: 1.2),
+        backgroundColor: bgColor,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      icon: Icon(icon, size: 15),
+      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+      onPressed: onPressed,
+    );
+  }
+
+  Future<void> _printBillReceipt(BuildContext context, Bill bill) async {
+    setState(() => _printingBillIds.add(bill.id));
+    try {
+      final res = await ReceiptPrinter.printBill(bill);
+      if (context.mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            dismissDirection: DismissDirection.horizontal,
+            showCloseIcon: true,
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            content: Text(res.message),
+            backgroundColor: res.success ? Colors.green.shade800 : Colors.redAccent,
+            duration: const Duration(milliseconds: 2000),
+            action: SnackBarAction(
+              label: 'PREVIEW',
+              textColor: Colors.white,
+              onPressed: () {
+                messenger.hideCurrentSnackBar();
+                showDialog(
+                  context: context,
+                  builder: (_) => BillReceiptDialog(bill: bill),
+                );
+              },
             ),
-            SizedBox(height: 4),
-            Text(
-              'Use the bill menu (⋮) to request a void or refund.',
-              style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return ListView.separated(
-      physics: const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.only(top: 4, bottom: 40),
-      itemCount: approvals.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final req = approvals[index];
-
-        // Status badge styling
-        Color statusBg;
-        Color statusFg;
-        IconData statusIcon;
-        String statusLabel;
-
-        if (req.isApproved) {
-          statusBg = Colors.green.shade50;
-          statusFg = Colors.green.shade800;
-          statusIcon = Icons.check_circle_rounded;
-          statusLabel = 'APPROVED';
-        } else if (req.isRejected) {
-          statusBg = Colors.red.shade50;
-          statusFg = Colors.red.shade800;
-          statusIcon = Icons.cancel_rounded;
-          statusLabel = 'REJECTED';
-        } else {
-          statusBg = Colors.orange.shade50;
-          statusFg = Colors.orange.shade900;
-          statusIcon = Icons.hourglass_top_rounded;
-          statusLabel = 'PENDING';
-        }
-
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.surfaceBorder, width: 0.9),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '${req.requestType} REQUEST: #${req.billNumber ?? ''}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: req.isVoid ? Colors.purple.shade900 : Colors.red.shade900,
-                    ),
-                  ),
-                  if (req.amount != null)
-                    Text(
-                      Formatters.currency(req.amount!),
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Reason: "${req.reason}"',
-                style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic, color: AppTheme.textPrimary),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Requested: ${Formatters.formatDateTime(req.requestedAt)}',
-                style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-              ),
-              const SizedBox(height: 12),
-              // Read-only status badge
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: statusBg,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(statusIcon, size: 14, color: statusFg),
-                        const SizedBox(width: 5),
-                        Text(
-                          statusLabel,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: statusFg,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ),
         );
-      },
-    );
-  }
-
-  void _handleBillMenuAction(BuildContext context, PosProvider pos, Bill bill, String action) {
-    if (action == 'REPRINT') {
-      ReceiptPrinter.printBill(bill);
-    } else if (action == 'VOID' || action == 'REFUND') {
-      _showRequestDialog(context, pos, bill, action);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _printingBillIds.remove(bill.id));
+      }
     }
-  }
-
-  void _showRequestDialog(BuildContext context, PosProvider pos, Bill bill, String requestType) {
-    final reasonController = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Request $requestType for Bill #${bill.displayBillNumber}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              requestType == 'VOID'
-                  ? 'Request cancellation of this unpaid bill. Owner approval is required.'
-                  : 'Request customer refund for this paid bill. Owner approval is required.',
-              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                labelText: 'Reason for request *',
-                hintText: 'e.g. Wrong items entered / Customer returned',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
-            onPressed: () async {
-              if (reasonController.text.trim().isEmpty) return;
-              Navigator.pop(ctx);
-              final ok = await pos.requestVoidRefund(
-                billId: bill.id,
-                requestType: requestType,
-                reason: reasonController.text.trim(),
-              );
-              if (context.mounted && ok) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('$requestType request submitted for Owner approval.'),
-                    backgroundColor: AppTheme.primary,
-                  ),
-                );
-              }
-            },
-            child: const Text('Submit Request'),
-          ),
-        ],
-      ),
-    );
   }
 
   Future<void> _quickPay(BuildContext context, PosProvider pos, Bill bill, String method) async {
@@ -864,8 +760,15 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     );
 
     if (context.mounted && ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
         SnackBar(
+          behavior: SnackBarBehavior.floating,
+          dismissDirection: DismissDirection.horizontal,
+          showCloseIcon: true,
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          duration: const Duration(milliseconds: 2000),
           content: Row(
             children: [
               Icon(
@@ -880,11 +783,13 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
             ],
           ),
           backgroundColor: Colors.green.shade800,
-          duration: const Duration(seconds: 4),
           action: SnackBarAction(
             label: 'PRINT',
             textColor: Colors.white,
-            onPressed: () => ReceiptPrinter.printBill(bill),
+            onPressed: () {
+              messenger.hideCurrentSnackBar();
+              ReceiptPrinter.printBill(bill);
+            },
           ),
         ),
       );

@@ -138,14 +138,6 @@ class ReceiptPrinter {
                   pw.Text('Version ${bill.currentVersion}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9)),
                 ],
               ),
-              if (bill.orderNumber != null)
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Order No:', style: const pw.TextStyle(fontSize: 9)),
-                    pw.Text(bill.orderNumber!, style: const pw.TextStyle(fontSize: 9)),
-                  ],
-                ),
               pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
@@ -153,11 +145,11 @@ class ReceiptPrinter {
                   pw.Text(bill.orderType ?? 'Dine In', style: const pw.TextStyle(fontSize: 9)),
                 ],
               ),
-              if (bill.tableDisplay != null && bill.tableDisplay!.isNotEmpty)
+              if (bill.orderType?.toLowerCase() == 'dine in' && bill.tableDisplay != null && bill.tableDisplay!.isNotEmpty && bill.tableDisplay != 'N/A')
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text('Table:', style: const pw.TextStyle(fontSize: 9)),
+                    pw.Text('Dining Table:', style: const pw.TextStyle(fontSize: 9)),
                     pw.Text(bill.tableDisplay!, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9)),
                   ],
                 ),
@@ -206,16 +198,55 @@ class ReceiptPrinter {
                         style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.blueGrey800),
                       ),
                     ),
+                    // 4 Column item header: Item, Qty, Price, Total
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(vertical: 2),
+                      child: pw.Row(
+                        children: [
+                          pw.Expanded(
+                            flex: 5,
+                            child: pw.Text('ITEM', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8)),
+                          ),
+                          pw.Expanded(
+                            flex: 2,
+                            child: pw.Text('QTY', textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8)),
+                          ),
+                          pw.Expanded(
+                            flex: 2,
+                            child: pw.Text('PRICE', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8)),
+                          ),
+                          pw.Expanded(
+                            flex: 3,
+                            child: pw.Text('TOTAL', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8)),
+                          ),
+                        ],
+                      ),
+                    ),
                     ...group.value.map((item) {
                       return pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(vertical: 2),
                         child: pw.Row(
-                          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                           children: [
                             pw.Expanded(
-                              flex: 6,
+                              flex: 5,
                               child: pw.Text(
-                                '${item.productName} × ${item.quantity}',
+                                item.productName,
+                                style: const pw.TextStyle(fontSize: 9),
+                              ),
+                            ),
+                            pw.Expanded(
+                              flex: 2,
+                              child: pw.Text(
+                                '${item.quantity}',
+                                textAlign: pw.TextAlign.center,
+                                style: const pw.TextStyle(fontSize: 9),
+                              ),
+                            ),
+                            pw.Expanded(
+                              flex: 2,
+                              child: pw.Text(
+                                item.unitPrice.toStringAsFixed(2),
+                                textAlign: pw.TextAlign.right,
                                 style: const pw.TextStyle(fontSize: 9),
                               ),
                             ),
@@ -238,29 +269,6 @@ class ReceiptPrinter {
 
               pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
               pw.SizedBox(height: 4),
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text('Subtotal:', style: const pw.TextStyle(fontSize: 9)),
-                  pw.Text(Formatters.printCurrency(bill.subtotal), style: const pw.TextStyle(fontSize: 9)),
-                ],
-              ),
-              if (bill.discount > 0)
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Discount:', style: const pw.TextStyle(fontSize: 9)),
-                    pw.Text('- ${Formatters.printCurrency(bill.discount)}', style: const pw.TextStyle(fontSize: 9)),
-                  ],
-                ),
-              if (bill.tax > 0)
-                pw.Row(
-                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                  children: [
-                    pw.Text('Tax / GST:', style: const pw.TextStyle(fontSize: 9)),
-                    pw.Text('+ ${Formatters.printCurrency(bill.tax)}', style: const pw.TextStyle(fontSize: 9)),
-                  ],
-                ),
               if (bill.parcelCharge > 0)
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -367,64 +375,29 @@ class ReceiptPrinter {
     return pdf;
   }
 
-  /// Prints bill to thermal printer if connected; otherwise saves PDF directly to local storage
+  /// Prints bill directly to thermal printer if connected (Bluetooth or WiFi)
   static Future<PrintResult> printBill(Bill bill, {String restaurantName = 'CFC FOOD COURT'}) async {
     final printerService = PrinterService();
 
     // 1. If printer is ready & connected, attempt direct print
     if (printerService.isReadyToPrint) {
-      if (printerService.isBluetooth) {
-        final directSuccess = await printerService.printBill(bill, restaurantName: restaurantName);
-        if (directSuccess) {
-          return const PrintResult(
-            success: true,
-            printedToThermal: true,
-            message: 'Receipt printed directly to thermal printer.',
-          );
-        }
-      } else if (printerService.isCable && printerService.selectedSystemPrinter != null) {
-        try {
-          final pdf = buildBillPdf(bill, restaurantName: restaurantName);
-          final bytes = await pdf.save();
-          final directSuccess = await Printing.directPrintPdf(
-            printer: printerService.selectedSystemPrinter!,
-            onLayout: (_) async => bytes,
-            name: 'Bill_${bill.displayBillNumber}.pdf',
-          );
-          if (directSuccess) {
-            return const PrintResult(
-              success: true,
-              printedToThermal: true,
-              message: 'Receipt sent directly to cable printer.',
-            );
-          }
-        } catch (_) {}
-      }
-    }
-
-    // 2. If printer is NOT connected (or direct print did not succeed):
-    // Save that order as a PDF directly to local storage!
-    try {
-      final pdf = buildBillPdf(bill, restaurantName: restaurantName);
-      final bytes = await pdf.save();
-      final file = await saveBillPdfToStorage(bytes, 'Bill_${bill.displayBillNumber}.pdf');
-
-      if (file != null) {
+      final directSuccess = await printerService.printBill(bill, restaurantName: restaurantName);
+      if (directSuccess) {
         return PrintResult(
           success: true,
-          printedToThermal: false,
-          savedPdfPath: file.path,
-          message: 'Printer not connected. Bill saved as PDF to Downloads (CFC_Bills/Bill_${bill.displayBillNumber}.pdf).',
+          printedToThermal: true,
+          message: printerService.isBluetooth
+              ? 'Receipt printed directly to thermal printer.'
+              : 'Receipt printed directly to WiFi printer (${printerService.wifiIp}).',
         );
       }
-    } catch (e) {
-      debugPrint('[ReceiptPrinter] Failed to save bill PDF to storage: $e');
     }
 
+    // 2. If printer is NOT connected: prompt user cleanly without creating unwanted files
     return const PrintResult(
       success: false,
       printedToThermal: false,
-      message: 'Printer not connected and unable to save PDF to local storage.',
+      message: 'Printer not connected. Please connect thermal printer in Settings.',
     );
   }
 
@@ -675,17 +648,6 @@ class ReceiptPrinter {
 
   static Future<void> _outputPdf(pw.Document pdf, String filename) async {
     final printerService = PrinterService();
-    final selectedPrinter = printerService.selectedPrinter;
-    if (selectedPrinter != null) {
-      try {
-        final directDone = await Printing.directPrintPdf(
-          printer: selectedPrinter,
-          onLayout: (format) async => pdf.save(),
-          name: filename,
-        );
-        if (directDone) return;
-      } catch (_) {}
-    }
     await Printing.layoutPdf(
       onLayout: (format) async => pdf.save(),
       format: printerService.pageFormat,

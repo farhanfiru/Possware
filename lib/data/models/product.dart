@@ -23,15 +23,17 @@ class Product {
 
   factory Product.fromJson(Map<String, dynamic> json) {
     return Product(
-      id: json['id'] as String,
-      shopId: json['shop_id'] as String,
-      name: json['name'] as String,
-      description: json['description'] as String?,
-      category: json['category'] as String? ?? 'General',
-      price: (json['price'] as num).toDouble(),
-      sku: json['sku'] as String?,
-      imageUrl: json['image_url'] as String?,
-      isActive: json['is_active'] as bool? ?? true,
+      id: json['id']?.toString() ?? '',
+      shopId: json['shop_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? 'Unnamed Dish',
+      description: json['description']?.toString(),
+      category: (json['category'] != null && json['category'].toString().trim().isNotEmpty)
+          ? json['category'].toString().trim()
+          : 'General',
+      price: (num.tryParse(json['price']?.toString() ?? '0') ?? 0.0).toDouble(),
+      sku: json['sku']?.toString(),
+      imageUrl: json['image_url']?.toString(),
+      isActive: json['is_active'] == null ? true : (json['is_active'] == true || json['is_active'] == 'true' || json['is_active'] == 1),
     );
   }
 

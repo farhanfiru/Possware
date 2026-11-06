@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/services/local_storage_service.dart';
 import '../core/services/offline_sync_service.dart';
 import '../core/utils/receipt_printer.dart';
+import '../core/utils/shop_registry.dart';
 import '../core/utils/uuid_util.dart';
 import '../data/models/bill.dart';
 import '../data/models/bill_item.dart';
@@ -16,13 +17,28 @@ import '../data/models/void_refund_request.dart';
 import '../data/models/delivery_order.dart';
 import '../data/models/payment_record.dart';
 
+part 'pos_provider_tables.dart';
+part 'pos_provider_delivery.dart';
+part 'pos_provider_billing.dart';
+
 enum AppRole {
   posStaff,
   deliveryPartner,
 }
 
 class PosProvider extends ChangeNotifier {
-  final SupabaseClient _supabase = Supabase.instance.client;
+  SupabaseClient get _supabase => Supabase.instance.client;
+
+  bool get hasSupabaseClient {
+    try {
+      Supabase.instance.client;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void notify() => notifyListeners();
 
   // Real-time and data states
   bool _isLoading = true;
@@ -46,6 +62,7 @@ class PosProvider extends ChangeNotifier {
   List<DiningTable> _tables = [];
   List<OrderModel> _activeOrders = [];
   List<Bill> _recentBills = [];
+  List<Bill> _cloudBills = [];
   List<VoidRefundRequest> _pendingApprovals = [];
   List<DeliveryOrder> _activeDeliveryOrders = [];
   List<DeliveryOrder> _completedDeliveryOrders = [];
@@ -84,10 +101,17 @@ class PosProvider extends ChangeNotifier {
   double _tax = 0.0;
   double _parcelCharge = 0.0;
 
+  // Phase 5 Re-entrancy Guards: Prevent double-tapping / concurrent sequence generation
+  bool _isSavingOrder = false;
+  final Set<String> _closingOrderIds = {};
+
   // Realtime subscription
   RealtimeChannel? _tablesChannel;
   RealtimeChannel? _billsChannel;
-  RealtimeChannel? _approvalsChannel;
+  RealtimeChannel? _productsChannel;
+  RealtimeChannel? _shopsChannel;
+  RealtimeChannel? _ordersChannel;
+  RealtimeChannel? _orderItemsChannel;
 
   // Getters
   bool get isLoading => _isLoading;
@@ -100,25 +124,56 @@ class PosProvider extends ChangeNotifier {
   List<OrderModel> get activeOrders => _activeOrders;
   List<Bill> get recentBills => _recentBills;
 
+  /// Bills strictly fetched from Supabase cloud for the current business day.
+  /// Used by Daily Sales screen so the user can verify that bills have reached Supabase.
+  List<Bill> get cloudBills => List.unmodifiable(_cloudBills);
+
   /// Business day cutoff: Daily at 3:00 AM (night shifts past midnight belong to previous calendar day)
-  static DateTime computeBusinessDayCutoff() {
-    final now = DateTime.now();
+  static DateTime computeBusinessDayCutoff([DateTime? target]) {
+    final now = (target ?? DateTime.now()).toLocal();
     return now.hour < 3
         ? DateTime(now.year, now.month, now.day - 1, 3, 0, 0)
         : DateTime(now.year, now.month, now.day, 3, 0, 0);
   }
 
-  /// Bills belonging strictly to the current business day (on or after 3:00 AM)
+  /// Bills belonging strictly to the current business day (on or after 3:00 AM) or unsettled
   List<Bill> get todayBills {
     final cutoff = computeBusinessDayCutoff();
-    return _recentBills.where((b) => !b.createdAt.toLocal().isBefore(cutoff)).toList();
+    final Map<String, Bill> result = {};
+    for (final b in _recentBills) {
+      if (!b.createdAt.toLocal().isBefore(cutoff) || (b.remainingAmount > 0)) {
+        result[b.id] = b;
+      }
+    }
+    for (final b in LocalStorageService().getBills()) {
+      if (!b.createdAt.toLocal().isBefore(cutoff) || (b.remainingAmount > 0)) {
+        result.putIfAbsent(b.id, () => b);
+      }
+    }
+    final list = result.values.toList();
+    list.sort((a, b) => (b.printedAt ?? b.createdAt).compareTo(a.printedAt ?? a.createdAt));
+    return list;
   }
 
   List<VoidRefundRequest> get pendingApprovals => _pendingApprovals;
   Bill? get activeBillForEdit => _activeBillForEdit;
 
-  List<Bill> get unpaidBills =>
-      todayBills.where((b) => b.isUnpaid || b.isPartiallyPaid).toList();
+  List<Bill> get unpaidBills {
+    final Map<String, Bill> result = {};
+    for (final b in _recentBills) {
+      if (!b.isCancelled && !b.isRefunded && !b.isPaid && (b.isUnpaid || b.isPartiallyPaid || b.remainingAmount > 0)) {
+        result[b.id] = b;
+      }
+    }
+    for (final b in LocalStorageService().getBills()) {
+      if (!b.isCancelled && !b.isRefunded && !b.isPaid && (b.isUnpaid || b.isPartiallyPaid || b.remainingAmount > 0)) {
+        result.putIfAbsent(b.id, () => b);
+      }
+    }
+    final list = result.values.toList();
+    list.sort((a, b) => (b.printedAt ?? b.createdAt).compareTo(a.printedAt ?? a.createdAt));
+    return list;
+  }
   List<Bill> get paidBills => todayBills.where((b) => b.isPaid).toList();
 
   OrderType get orderType => _orderType;
@@ -209,11 +264,22 @@ class PosProvider extends ChangeNotifier {
     final cachedBills = local.getBills();
     final cachedOrders = local.getOrders();
 
-    if (cachedShops.isNotEmpty) _shops = List.from(cachedShops);
+    if (cachedShops.isNotEmpty) {
+      _shops = List.from(cachedShops);
+      for (final s in _shops) {
+        ShopRegistry.registerShop(s.id, s.name);
+      }
+    }
     if (cachedProducts.isNotEmpty) _allProducts = List.from(cachedProducts);
     if (cachedTables.isNotEmpty) _tables = List.from(cachedTables);
     if (cachedBills.isNotEmpty) _recentBills = List.from(cachedBills);
-    if (cachedOrders.isNotEmpty) _activeOrders = List.from(cachedOrders);
+    if (cachedOrders.isNotEmpty) {
+      final billedIds = _recentBills.map((b) => b.orderId).where((id) => id.isNotEmpty).toSet();
+      _activeOrders = cachedOrders.where((o) => o.isOpen && !billedIds.contains(o.id)).toList();
+    }
+
+    // Sync table occupancy immediately from cached active orders
+    syncTableOccupancyFromActiveOrders();
 
     if (_shops.isNotEmpty && _selectedShop == null) {
       _selectedShop = _shops.first;
@@ -226,10 +292,15 @@ class PosProvider extends ChangeNotifier {
     _isLoading = false;
     notifyListeners();
 
-    // Hook background sync success callback to refresh in-memory state
-    OfflineSyncService().onSyncSuccess = () {
-      loadRecentBills();
-      loadActiveOrders();
+    // Phase 4: Hook background sync success callback to refetch and overwrite local cache with Supabase authoritative data
+    OfflineSyncService().onSyncSuccess = () async {
+      await Future.wait([
+        loadTables(),
+        loadActiveOrders(),
+        loadRecentBills(),
+        loadDeliveryOrders(),
+      ]);
+      notifyListeners();
     };
 
     // 2. Asynchronously refresh remote data from Supabase in background
@@ -238,15 +309,28 @@ class PosProvider extends ChangeNotifier {
 
   Future<void> _refreshRemoteData() async {
     try {
+      if (!hasSupabaseClient) {
+        OfflineSyncService().markOffline();
+        return;
+      }
+
+      // Phase 4 Reconnect Contract: Flush offline queue first before pulling fresh snapshot!
+      await OfflineSyncService().drainQueue();
+
+      // 1. Load latest menu (shops & products) and cache locally
       await Future.wait([
         loadShops(),
         loadProducts(),
+      ]);
+
+      // 2. Load active transactional data (now authoritatively updated with our flushed queue)
+      await Future.wait([
         loadTables(),
         loadActiveOrders(),
         loadRecentBills(),
-        loadPendingApprovals(),
         loadDeliveryOrders(),
       ]);
+
       _setupRealtime();
       _errorMessage = null;
       OfflineSyncService().markOnline();
@@ -286,15 +370,54 @@ class PosProvider extends ChangeNotifier {
           )
           .subscribe();
 
-      _approvalsChannel = _supabase
-          .channel('public:void_refund_requests')
+      // Realtime menu updates: when menu changes in Supabase, update UI & cache locally
+      _productsChannel = _supabase
+          .channel('public:products')
           .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
-            table: 'void_refund_requests',
+            table: 'products',
             callback: (payload) {
-              loadPendingApprovals();
-              loadRecentBills();
+              loadProducts();
+            },
+          )
+          .subscribe();
+
+      _shopsChannel = _supabase
+          .channel('public:shops')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'shops',
+            callback: (payload) {
+              loadShops();
+            },
+          )
+          .subscribe();
+
+      // Realtime order updates: when any order is created, completed or closed, refresh immediately!
+      _ordersChannel = _supabase
+          .channel('public:orders')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'orders',
+            callback: (payload) {
+              loadActiveOrders();
+              loadTables();
+            },
+          )
+          .subscribe();
+
+      // Realtime order items updates: when items are inserted/updated, update active orders immediately!
+      _orderItemsChannel = _supabase
+          .channel('public:order_items')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'order_items',
+            callback: (payload) {
+              loadActiveOrders();
             },
           )
           .subscribe();
@@ -305,7 +428,10 @@ class PosProvider extends ChangeNotifier {
   void dispose() {
     _tablesChannel?.unsubscribe();
     _billsChannel?.unsubscribe();
-    _approvalsChannel?.unsubscribe();
+    _productsChannel?.unsubscribe();
+    _shopsChannel?.unsubscribe();
+    _ordersChannel?.unsubscribe();
+    _orderItemsChannel?.unsubscribe();
     customerNameController.dispose();
     customerPhoneController.dispose();
     deliveryAddressController.dispose();
@@ -317,24 +443,39 @@ class PosProvider extends ChangeNotifier {
   // Data Loaders
   // --------------------------------------------------------------------------
   Future<void> loadShops() async {
+    if (!OfflineSyncService().isOnline || !hasSupabaseClient) {
+      if (_shops.isEmpty) {
+        _shops = LocalStorageService().getShops();
+        if (_shops.isNotEmpty && _selectedShop == null) {
+          _selectedShop = _shops.first;
+        }
+      }
+      return;
+    }
+
     try {
       final response = await _supabase
           .from('shops')
           .select('*')
           .eq('status', 'ACTIVE')
           .order('display_order', ascending: true)
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(milliseconds: 2000));
 
       final fetched = (response as List).map((json) => Shop.fromJson(json)).toList();
       if (fetched.isNotEmpty) {
         _shops = fetched;
-        LocalStorageService().saveShops(_shops);
+        for (final s in _shops) {
+          ShopRegistry.registerShop(s.id, s.name);
+        }
+        await LocalStorageService().saveShops(_shops);
         if (_selectedShop == null || !_shops.any((s) => s.id == _selectedShop!.id)) {
           _selectedShop = _shops.first;
         }
+        notifyListeners();
       }
-    } catch (_) {
-      // Offline fallback: keep cached shops
+    } catch (e) {
+      debugPrint('[PosProvider] loadShops offline fallback: $e');
+      OfflineSyncService().markOffline();
       if (_shops.isEmpty) {
         _shops = LocalStorageService().getShops();
         if (_shops.isNotEmpty && _selectedShop == null) {
@@ -345,155 +486,83 @@ class PosProvider extends ChangeNotifier {
   }
 
   Future<void> loadProducts() async {
+    if (!OfflineSyncService().isOnline || !hasSupabaseClient) {
+      if (_allProducts.isEmpty) {
+        _allProducts = LocalStorageService().getProducts();
+      }
+      return;
+    }
+
     try {
       final response = await _supabase
           .from('products')
           .select('*')
-          .eq('is_active', true)
+          .neq('is_active', false)
           .order('name', ascending: true)
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(milliseconds: 2000));
 
-      final fetched = (response as List).map((json) => Product.fromJson(json)).toList();
-      if (fetched.isNotEmpty) {
-        _allProducts = fetched;
-        LocalStorageService().saveProducts(_allProducts);
+      final List<Product> fetched = [];
+      for (final item in (response as List)) {
+        try {
+          fetched.add(Product.fromJson(Map<String, dynamic>.from(item)));
+        } catch (itemErr) {
+          debugPrint('[PosProvider] Error parsing product item: $itemErr');
+        }
       }
-    } catch (_) {
-      // Offline fallback: keep cached products
+      _allProducts = fetched;
+      await LocalStorageService().saveProducts(_allProducts);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[PosProvider] loadProducts offline fallback: $e');
+      OfflineSyncService().markOffline();
       if (_allProducts.isEmpty) {
         _allProducts = LocalStorageService().getProducts();
       }
     }
   }
 
-  Future<void> loadTables() async {
-    try {
-      final response = await _supabase
-          .from('dining_tables')
-          .select('*')
-          .eq('is_active', true)
-          .order('table_number', ascending: true)
-          .timeout(const Duration(seconds: 3));
-
-      final List<DiningTable> rawTables =
-          (response as List).map((json) => DiningTable.fromJson(json)).toList();
-
-      // Enrich with active session & order info
-      try {
-        final sessionsResp = await _supabase
-            .from('table_sessions')
-            .select('id, session_number, status, table_session_tables(table_id, left_at), orders(id, order_number, total_amount, status)')
-            .eq('status', 'OPEN')
-            .timeout(const Duration(seconds: 3));
-
-        final Map<String, Map<String, dynamic>> tableInfoMap = {};
-
-        for (final sess in sessionsResp as List) {
-          final sessId = sess['id'] as String;
-          final tstList = sess['table_session_tables'] as List? ?? [];
-          final ordersList = sess['orders'] as List? ?? [];
-          final openOrder = ordersList.firstWhere(
-            (o) => o['status'] == 'OPEN' || o['status'] == 'IN_PROGRESS',
-            orElse: () => null,
-          );
-
-          final activeTableIds = tstList
-              .where((t) => t['left_at'] == null)
-              .map((t) => t['table_id'] as String)
-              .toList();
-
-          for (final tId in activeTableIds) {
-            tableInfoMap[tId] = {
-              'session_id': sessId,
-              'order_id': openOrder != null ? openOrder['id'] : null,
-              'order_number': openOrder != null ? openOrder['order_number'] : null,
-              'order_total': openOrder != null ? (openOrder['total_amount'] as num).toDouble() : null,
-              'merged_count': activeTableIds.length,
-            };
-          }
-        }
-
-        _tables = rawTables.map((t) {
-          final info = tableInfoMap[t.id];
-          if (info != null) {
-            return t.copyWith(
-              activeSessionId: info['session_id'],
-              activeOrderId: info['order_id'],
-              activeOrderNumber: info['order_number'],
-              activeOrderTotal: info['order_total'],
-            );
-          }
-          return t;
-        }).toList();
-      } catch (_) {
-        _tables = rawTables;
-      }
-
-      if (_tables.isNotEmpty) {
-        LocalStorageService().saveTables(_tables);
-      }
-
-      if (_orderType == OrderType.dineIn && _selectedTable == null && _tables.isNotEmpty) {
-        _selectedTable = _tables.firstWhere(
-          (t) => t.isAvailable,
-          orElse: () => _tables.first,
-        );
-      }
-
-      // Map table names to any currently loaded active orders
-      for (int i = 0; i < _activeOrders.length; i++) {
-        final o = _activeOrders[i];
-        if (o.orderType == OrderType.dineIn && (o.tableDisplay == null || o.tableDisplay!.isEmpty)) {
-          final tblName = getTableForOrder(o);
-          if (tblName != null) {
-            _activeOrders[i] = o.copyWith(tableDisplay: tblName);
-          }
-        }
-      }
-
-      notifyListeners();
-    } catch (_) {
-      if (_tables.isEmpty) {
-        _tables = LocalStorageService().getTables();
-      }
-    }
-  }
-
-  String? getTableForOrder(OrderModel order) {
-    if (order.orderType != OrderType.dineIn) return null;
-
-    if (order.tableDisplay != null && order.tableDisplay!.trim().isNotEmpty) {
-      return order.tableDisplay;
-    }
-
-    // 1. Check if any table in _tables has this order as activeOrderId
-    final tablesWithOrder = _tables.where((t) => t.activeOrderId == order.id).toList();
-    if (tablesWithOrder.isNotEmpty) {
-      return tablesWithOrder.map((t) => t.tableName).join(' + ');
-    }
-
-    // 2. Check if any table in _tables has this order's tableSessionId
-    if (order.tableSessionId != null) {
-      final tablesWithSession = _tables.where((t) => t.activeSessionId == order.tableSessionId).toList();
-      if (tablesWithSession.isNotEmpty) {
-        return tablesWithSession.map((t) => t.tableName).join(' + ');
-      }
-    }
-
-    return null;
-  }
-
   Future<void> loadActiveOrders() async {
     try {
+      // 1. In offline mode, rely on local cached orders that are open
+      if (!OfflineSyncService().isOnline || !hasSupabaseClient) {
+        final terminalIds = LocalStorageService().closedOrCancelledOrderIds;
+        final localOpenOrders = LocalStorageService()
+            .getOrders()
+            .where((o) => o.isOpen && !terminalIds.contains(o.id))
+            .toList();
+        for (final lo in localOpenOrders) {
+          if (!_activeOrders.any((a) => a.id == lo.id)) {
+            _activeOrders.add(lo);
+          }
+        }
+        _activeOrders.removeWhere((o) => terminalIds.contains(o.id));
+        syncTableOccupancyFromActiveOrders();
+        notifyListeners();
+        return;
+      }
+
+      // 2. Query Supabase authoritatively for open orders
+      final cutoff = computeBusinessDayCutoff();
       final response = await _supabase
           .from('orders')
           .select('*, order_items(*)')
           .inFilter('status', ['OPEN', 'IN_PROGRESS', 'READY'])
+          .gte('created_at', cutoff.toUtc().toIso8601String())
           .order('created_at', ascending: false)
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 8));
 
       final remoteOrders = (response as List).map((json) {
-        final order = OrderModel.fromJson(json);
+        var order = OrderModel.fromJson(json);
+
+        // Safety Net: Never overwrite existing valid items with an empty list from a network race!
+        if (order.items.isEmpty && order.totalAmount > 0) {
+          final localMatch = _activeOrders.where((a) => a.id == order.id && a.items.isNotEmpty).firstOrNull ??
+              LocalStorageService().getOrders().where((o) => o.id == order.id && o.items.isNotEmpty).firstOrNull;
+          if (localMatch != null) {
+            order = order.copyWith(items: localMatch.items);
+          }
+        }
+
         if (order.orderType == OrderType.dineIn && (order.tableDisplay == null || order.tableDisplay!.isEmpty)) {
           final tblName = getTableForOrder(order);
           if (tblName != null) {
@@ -503,372 +572,136 @@ class PosProvider extends ChangeNotifier {
         return order;
       }).toList();
 
-      // Merge with pending offline orders that haven't synced yet
-      final pendingOfflineIds = OfflineSyncService().queue
-          .where((item) => item['action'] == 'SAVE_ORDER')
-          .map((item) => (item['payload']['order'] as Map)['id'] as String?)
+      final remoteOrderIds = remoteOrders.map((r) => r.id).toSet();
+
+      // Find orders that have pending terminal actions in the offline queue (closing, payment, cancel)
+      final pendingTerminalOrderIds = OfflineSyncService().queue
+          .where((q) => q['action'] == 'CLOSE_ORDER' || q['action'] == 'RECORD_PAYMENT' || q['action'] == 'CANCEL_ORDER')
+          .map((q) {
+            final payload = q['payload'] as Map?;
+            return (payload?['order_id'] ?? (payload?['bill'] as Map?)?['order_id'] ?? (payload?['full_bill'] as Map?)?['order_id'] ?? payload?['orderId']) as String?;
+          })
           .whereType<String>()
           .toSet();
 
-      final offlineOrders = _activeOrders.where((o) => pendingOfflineIds.contains(o.id)).toList();
-      for (final off in offlineOrders) {
-        if (!remoteOrders.any((r) => r.id == off.id)) {
-          remoteOrders.add(off);
+      // Phase 3 Reconcile: If Supabase authoritatively returns an order as OPEN,
+      // un-blacklist it from local storage, EXCEPT if this device is currently closing it in the queue!
+      final allowableOpenOrderIds = remoteOrderIds.difference(pendingTerminalOrderIds);
+      LocalStorageService().reconcileWithRemoteOpenOrders(allowableOpenOrderIds);
+
+      // If any remote order arrived with empty items due to insert race condition, re-fetch items directly
+      final ordersNeedingItems = remoteOrders.where((ro) => ro.items.isEmpty && ro.totalAmount > 0).toList();
+      if (ordersNeedingItems.isNotEmpty) {
+        for (final ro in ordersNeedingItems) {
+          try {
+            final itmsResp = await _supabase
+                .from('order_items')
+                .select('*')
+                .eq('order_id', ro.id)
+                .timeout(const Duration(seconds: 3));
+            if (itmsResp.isNotEmpty) {
+              final fetchedItems = itmsResp
+                  .map((it) => OrderItem.fromJson(Map<String, dynamic>.from(it)))
+                  .toList();
+              final idx = remoteOrders.indexWhere((r) => r.id == ro.id);
+              if (idx >= 0) {
+                remoteOrders[idx] = ro.copyWith(items: fetchedItems);
+              }
+            }
+          } catch (_) {}
         }
       }
 
-      _activeOrders = remoteOrders;
-      LocalStorageService().saveOrders(_activeOrders);
+      // Billed orders: Any order that already has an associated bill (PAID OR UNPAID) is closed from Active Orders and is in Payments!
+      final allBills = [
+        ..._recentBills,
+        ...LocalStorageService().getBills(),
+      ];
+      final billedOrderIds = allBills
+          .map((b) => b.orderId)
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      billedOrderIds.addAll(pendingTerminalOrderIds);
+
+      // Check remote bills for any order currently marked billed in Supabase
+      if (remoteOrderIds.isNotEmpty) {
+        try {
+          final billsCheck = await _supabase
+              .from('bills')
+              .select('order_id')
+              .inFilter('order_id', remoteOrderIds.toList())
+              .timeout(const Duration(seconds: 4));
+          for (final b in (billsCheck as List)) {
+            final oid = b['order_id'] as String?;
+            if (oid != null && oid.isNotEmpty) {
+              billedOrderIds.add(oid);
+              LocalStorageService().markOrderTerminal(oid);
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Filter: only orders that do not yet have a bill remain in Active Orders
+      final validRemoteOrders = remoteOrders.where((r) => !billedOrderIds.contains(r.id)).toList();
+
+      // Merge: remote orders from Supabase are authoritative
+      final Map<String, OrderModel> merged = {};
+      for (final ro in validRemoteOrders) {
+        merged[ro.id] = ro;
+      }
+
+      // Preserve unsynced offline orders created locally that are still in sync queue
+      final pendingOfflineOrderIds = OfflineSyncService().queue
+          .where((q) => q['action'] == 'SAVE_ORDER')
+          .map((q) => (q['payload']['order'] as Map?)?['id'] as String?)
+          .whereType<String>()
+          .toSet();
+
+      for (final lo in _activeOrders) {
+        final isLocalPendingOffline = lo.id.startsWith('OFFLINE_') || pendingOfflineOrderIds.contains(lo.id);
+        if (isLocalPendingOffline && lo.isOpen && !billedOrderIds.contains(lo.id)) {
+          if (!merged.containsKey(lo.id)) {
+            merged[lo.id] = lo;
+          }
+        }
+      }
+
+      _activeOrders = merged.values.toList();
+      // Overwrite local disk cache with authoritative active orders
+      await LocalStorageService().saveOrders(_activeOrders);
+      syncTableOccupancyFromActiveOrders();
+
+      // If POS terminal is drafting or viewing an order that is no longer active, clear it
+      if (_currentActiveOrderId != null || _currentActiveOrderNumber != null) {
+        final isOpenActive = _activeOrders.any((o) =>
+            o.id == _currentActiveOrderId ||
+            (o.orderNumber.isNotEmpty &&
+                (_currentActiveOrderNumber == o.orderNumber ||
+                    _currentActiveOrderNumber == o.displayOrderNumber ||
+                    _currentActiveOrderNumber!.endsWith(o.displayOrderNumber) ||
+                    o.orderNumber.endsWith(_currentActiveOrderNumber!))));
+        if (!isOpenActive) {
+          _clearCartInternal();
+          _currentActiveOrderId = null;
+          _currentActiveOrderNumber = null;
+          _currentActiveSessionId = null;
+          _selectedTable = null;
+        }
+      }
+
       notifyListeners();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[PosProvider] loadActiveOrders offline fallback: $e');
+      OfflineSyncService().markOffline();
       if (_activeOrders.isEmpty) {
-        _activeOrders = LocalStorageService().getOrders();
-      }
-    }
-  }
-
-  Future<void> loadRecentBills() async {
-    try {
-      final cutoff = computeBusinessDayCutoff();
-      final response = await _supabase
-          .from('bills')
-          .select('*, bill_items(*), bill_versions(*), payments(*), orders(*)')
-          .gte('created_at', cutoff.toUtc().toIso8601String())
-          .order('created_at', ascending: false)
-          .limit(100)
-          .timeout(const Duration(seconds: 3));
-
-      final remoteBills = (response as List).map((json) {
-        final order = json['orders'] as Map<String, dynamic>?;
-        final billMap = Map<String, dynamic>.from(json);
-        if (order != null) {
-          billMap['order_number'] = order['order_number'];
-          billMap['order_type'] = order['order_type'];
-          billMap['customer_name'] = order['customer_name'];
-          billMap['customer_phone'] = order['customer_phone'];
-          billMap['delivery_address'] = order['delivery_address'];
-          billMap['delivery_notes'] = order['delivery_notes'];
-        }
-        return Bill.fromJson(billMap);
-      }).toList();
-
-      // Merge with any local bills in local storage
-      final remoteBillIds = remoteBills.map((b) => b.id).toSet();
-      final localBills = LocalStorageService().getBills();
-      for (final lb in localBills) {
-        if (!remoteBillIds.contains(lb.id) && lb.createdAt.isAfter(cutoff)) {
-          remoteBills.add(lb);
-        }
-      }
-
-      remoteBills.sort((a, b) => (b.printedAt ?? b.createdAt).compareTo(a.printedAt ?? a.createdAt));
-
-      _recentBills = remoteBills;
-      LocalStorageService().saveBills(_recentBills);
-      notifyListeners();
-    } catch (_) {
-      if (_recentBills.isEmpty) {
-        _recentBills = LocalStorageService().getBills();
+        _activeOrders = LocalStorageService().getOrders().where((o) => o.isOpen).toList();
+        syncTableOccupancyFromActiveOrders();
         notifyListeners();
       }
     }
   }
 
-  Future<void> loadPendingApprovals() async {
-    try {
-      List<dynamic> requests = [];
-      try {
-        final response = await _supabase
-            .from('void_refund_requests')
-            .select('*, bills(bill_number, total_amount)')
-            .order('requested_at', ascending: false)
-            .limit(50);
-        requests = List<dynamic>.from(response);
-      } catch (_) {}
 
-      // Also include bills with VOID_PENDING / REFUND_PENDING status that
-      // may not have a void_refund_requests row yet (fallback)
-      try {
-        final pendingBills = await _supabase
-            .from('bills')
-            .select('id, bill_number, total_amount, status, created_at, updated_at')
-            .inFilter('status', ['VOID_PENDING', 'REFUND_PENDING'])
-            .order('updated_at', ascending: false);
-
-        final existingBillIds = requests.map((r) => r['bill_id']).toSet();
-        for (final b in (pendingBills as List)) {
-          if (!existingBillIds.contains(b['id'])) {
-            existingBillIds.add(b['id']);
-            requests.add({
-              'id': b['id'],
-              'bill_id': b['id'],
-              'request_type': b['status'] == 'VOID_PENDING' ? 'VOID' : 'REFUND',
-              'reason': b['status'] == 'VOID_PENDING' ? 'Void requested from counter' : 'Refund requested from counter',
-              'status': 'PENDING',
-              'requested_at': b['updated_at'] ?? b['created_at'],
-              'bills': {
-                'bill_number': b['bill_number'],
-                'total_amount': b['total_amount'],
-              }
-            });
-          }
-        }
-      } catch (_) {}
-
-      _pendingApprovals = requests.map((json) {
-        final bill = json['bills'] as Map<String, dynamic>?;
-        final map = Map<String, dynamic>.from(json);
-        if (bill != null) {
-          map['bill_number'] = bill['bill_number'];
-          map['total_amount'] = bill['total_amount'];
-        }
-        return VoidRefundRequest.fromJson(map);
-      }).toList();
-      notifyListeners();
-    } catch (_) {
-      _pendingApprovals = [];
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Delivery Orders Management
-  // --------------------------------------------------------------------------
-  Future<void> loadDeliveryOrders() async {
-    try {
-      // 1. Fetch delivery orders from database
-      final ordersResp = await _supabase
-          .from('orders')
-          .select('*, order_items(*)')
-          .eq('order_type', 'DELIVERY')
-          .order('created_at', ascending: false)
-          .limit(60);
-
-      final allOrdersList = (ordersResp as List).map((json) => OrderModel.fromJson(json)).toList();
-      final orderIds = allOrdersList.map((o) => o.id).toList();
-
-      Map<String, Bill> billsMap = {};
-      if (orderIds.isNotEmpty) {
-        try {
-          final billsResp = await _supabase
-              .from('bills')
-              .select('*, payments(*), bill_items(*)')
-              .inFilter('order_id', orderIds);
-          for (final b in (billsResp as List)) {
-            final bill = Bill.fromJson(b);
-            billsMap[bill.orderId] = bill;
-          }
-        } catch (_) {}
-      }
-
-      // Merge with _recentBills in memory
-      for (final b in _recentBills) {
-        if (b.orderId.isNotEmpty && !billsMap.containsKey(b.orderId)) {
-          billsMap[b.orderId] = b;
-        }
-      }
-
-      final Map<String, DeliveryOrder> activeMap = {};
-      final Map<String, DeliveryOrder> completedMap = {};
-
-      for (final order in allOrdersList) {
-        if (order.status == 'CANCELLED') continue;
-        final bill = billsMap[order.id];
-        final deliveryOrder = DeliveryOrder.fromOrder(order, bill: bill);
-        if (deliveryOrder.isDelivered) {
-          completedMap[order.id] = deliveryOrder;
-        } else {
-          activeMap[order.id] = deliveryOrder;
-        }
-      }
-
-      // Also merge any delivery bills from _recentBills
-      for (final bill in _recentBills) {
-        final isDelivery = (bill.orderType?.toLowerCase() == 'delivery') ||
-            (bill.deliveryAddress != null && bill.deliveryAddress!.trim().isNotEmpty);
-        if (isDelivery && !bill.isCancelled) {
-          final key = bill.orderId.isNotEmpty ? bill.orderId : bill.id;
-          if (!activeMap.containsKey(key) && !completedMap.containsKey(key)) {
-            final deliveryOrder = DeliveryOrder.fromBill(bill);
-            if (deliveryOrder.isDelivered) {
-              completedMap[key] = deliveryOrder;
-            } else {
-              activeMap[key] = deliveryOrder;
-            }
-          }
-        }
-      }
-
-      _activeDeliveryOrders = activeMap.values.toList();
-      _activeDeliveryOrders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-      _completedDeliveryOrders = completedMap.values.toList();
-      _completedDeliveryOrders.sort((a, b) => (b.completedAt ?? b.createdAt).compareTo(a.completedAt ?? a.createdAt));
-
-      notifyListeners();
-    } catch (e) {
-      // Fallback: build from _activeOrders and _recentBills
-      final Map<String, DeliveryOrder> activeMap = {};
-      final Map<String, DeliveryOrder> completedMap = {};
-
-      for (final o in _activeOrders) {
-        if (o.orderType == OrderType.delivery && o.status != 'CANCELLED') {
-          final bill = _recentBills.cast<Bill?>().firstWhere(
-            (b) => b?.orderId == o.id,
-            orElse: () => null,
-          );
-          final deliveryOrder = DeliveryOrder.fromOrder(o, bill: bill);
-          if (deliveryOrder.isDelivered) {
-            completedMap[o.id] = deliveryOrder;
-          } else {
-            activeMap[o.id] = deliveryOrder;
-          }
-        }
-      }
-
-      for (final bill in _recentBills) {
-        final isDelivery = (bill.orderType?.toLowerCase() == 'delivery') ||
-            (bill.deliveryAddress != null && bill.deliveryAddress!.trim().isNotEmpty);
-        if (isDelivery && !bill.isCancelled) {
-          final key = bill.orderId.isNotEmpty ? bill.orderId : bill.id;
-          if (!activeMap.containsKey(key) && !completedMap.containsKey(key)) {
-            final deliveryOrder = DeliveryOrder.fromBill(bill);
-            if (deliveryOrder.isDelivered) {
-              completedMap[key] = deliveryOrder;
-            } else {
-              activeMap[key] = deliveryOrder;
-            }
-          }
-        }
-      }
-
-      _activeDeliveryOrders = activeMap.values.toList();
-      _activeDeliveryOrders.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-      _completedDeliveryOrders = completedMap.values.toList();
-      _completedDeliveryOrders.sort((a, b) => (b.completedAt ?? b.createdAt).compareTo(a.completedAt ?? a.createdAt));
-
-      notifyListeners();
-    }
-  }
-
-  Future<bool> completeDelivery({
-    required DeliveryOrder delivery,
-    required String paymentMethod,
-    double? cashAmount,
-    double? gpayAmount,
-  }) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      final orderId = delivery.orderId;
-      var bill = delivery.bill;
-
-      // 1. If not yet paid, ensure bill exists and record payment
-      if (!delivery.isPaid && delivery.amountToCollect > 0) {
-        if (bill == null && delivery.billId != null) {
-          final bResp = await _supabase
-              .from('bills')
-              .select('id, total_amount, paid_amount, status, payment_status')
-              .eq('id', delivery.billId!)
-              .maybeSingle();
-          if (bResp != null) {
-            bill = Bill.fromJson(bResp);
-          }
-        }
-
-        if (bill == null && orderId.isNotEmpty) {
-          final bResp = await _supabase
-              .from('bills')
-              .select('id, total_amount, paid_amount, status, payment_status')
-              .eq('order_id', orderId)
-              .maybeSingle();
-
-          if (bResp != null) {
-            bill = Bill.fromJson(bResp);
-          } else {
-            // Generate bill if missing
-            final numResp = await _supabase.rpc('generate_bill_number');
-            final bNum = numResp as String? ?? 'BILL-${DateTime.now().millisecondsSinceEpoch}';
-            final newBillResp = await _supabase.from('bills').insert({
-              'bill_number': bNum,
-              'order_id': orderId,
-              'subtotal': delivery.totalAmount,
-              'discount': 0.0,
-              'tax': 0.0,
-              'total_amount': delivery.totalAmount,
-              'paid_amount': 0.0,
-              'current_version': 1,
-              'status': 'PRINTED',
-              'payment_method': 'CASH',
-              'payment_status': 'UNPAID',
-            }).select().single();
-            bill = Bill.fromJson(newBillResp);
-          }
-        }
-
-        List<Map<String, dynamic>> payments = [];
-        if (paymentMethod == 'CASH') {
-          payments = [{'method': 'CASH', 'amount': delivery.amountToCollect}];
-        } else if (paymentMethod == 'GPAY') {
-          payments = [{'method': 'GPAY', 'amount': delivery.amountToCollect}];
-        } else if (paymentMethod == 'SPLIT') {
-          if ((cashAmount ?? 0) > 0) payments.add({'method': 'CASH', 'amount': cashAmount});
-          if ((gpayAmount ?? 0) > 0) payments.add({'method': 'GPAY', 'amount': gpayAmount});
-        }
-
-        if (bill != null) {
-          await recordPayment(billId: bill.id, payments: payments);
-        }
-      }
-
-      // 2. Mark order completed & append [DELIVERED] to notes
-      final currentNotes = delivery.deliveryNotes ?? '';
-      final updatedNotes = currentNotes.contains('[DELIVERED]')
-          ? currentNotes
-          : (currentNotes.isEmpty ? '[DELIVERED]' : '$currentNotes [DELIVERED]');
-
-      if (orderId.isNotEmpty) {
-        try {
-          await _supabase.from('orders').update({
-            'status': 'COMPLETED',
-            'delivery_notes': updatedNotes,
-            'completed_at': DateTime.now().toUtc().toIso8601String(),
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          }).eq('id', orderId);
-        } catch (_) {}
-      }
-
-      // Also ensure bill payment status is marked PAID
-      final effectiveBillId = bill?.id ?? delivery.billId;
-      if (effectiveBillId != null) {
-        try {
-          await _supabase.from('bills').update({
-            'status': 'PAID',
-            'payment_status': 'PAID',
-            'paid_amount': delivery.totalAmount,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          }).eq('id', effectiveBillId);
-        } catch (_) {}
-      }
-
-      // 3. Refresh state across all screens
-      await Future.wait([
-        loadDeliveryOrders(),
-        loadRecentBills(),
-        loadActiveOrders(),
-      ]);
-
-      return true;
-    } catch (e) {
-      _errorMessage = 'Failed to complete delivery: $e';
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
 
   // --------------------------------------------------------------------------
   // Navigation & Filtering
@@ -892,8 +725,10 @@ class PosProvider extends ChangeNotifier {
   void setOrderType(OrderType type) {
     if (_orderType == type) return;
     _orderType = type;
-    if (_orderType == OrderType.parcel && _parcelCharge == 0.0) {
-      _parcelCharge = 10.0;
+    if (_orderType == OrderType.parcel) {
+      if (_parcelCharge == 0.0) _parcelCharge = 10.0;
+    } else {
+      _parcelCharge = 0.0; // Strictly 0 for Dine In, Walk In, and Delivery
     }
     if (_orderType != OrderType.dineIn) {
       _selectedTable = null;
@@ -909,39 +744,79 @@ class PosProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --------------------------------------------------------------------------
-  // Table Selection & Dine-In Management
-  // --------------------------------------------------------------------------
-  Future<void> selectTable(DiningTable? table) async {
-    _orderType = OrderType.dineIn;
 
-    if (table == null) {
-      _selectedTable = null;
-      notifyListeners();
-      return;
+
+  /// Reopens an existing order directly into the POS cart with zero delay
+  void reopenOrder(OrderModel order) {
+    _currentActiveOrderId = order.id;
+    _currentActiveOrderNumber = order.orderNumber;
+    _currentActiveSessionId = order.tableSessionId;
+    _orderType = order.orderType;
+    _parcelCharge = order.parcelCharge;
+
+    customerNameController.text = order.customerName ?? '';
+    customerPhoneController.text = order.customerPhone ?? '';
+    deliveryAddressController.text = order.deliveryAddress ?? '';
+    deliveryNotesController.text = order.orderType == OrderType.parcel
+        ? OrderModel.parseParcelNotes(order.deliveryNotes).cleanNotes
+        : (order.deliveryNotes ?? '');
+
+    _cart.clear();
+    for (final item in order.items) {
+      _cart.add(item);
     }
+    _discount = order.discount;
+    _tax = order.tax;
 
-    // If clicking the same table that is already loaded and active, nothing to do
-    if (_selectedTable?.id == table.id &&
-        _currentActiveOrderId != null &&
-        table.activeOrderId == _currentActiveOrderId) {
-      return;
-    }
-
-    // If clicked table is occupied and has an active order, and our current cart is empty,
-    // load that table's existing active order into cart.
-    if ((table.isOccupied || table.isMerged) && table.activeOrderId != null && _cart.isEmpty) {
-      _selectedTable = table;
-      await reopenOrderById(table.activeOrderId!);
-      _selectedTable = table;
+    // Resolve matching dining table if Dine In
+    if (order.orderType == OrderType.dineIn) {
+      DiningTable? matchedTable;
+      if (order.tableDisplay != null && order.tableDisplay!.trim().isNotEmpty) {
+        final oTbl = order.tableDisplay!.trim().toLowerCase();
+        for (final t in _tables) {
+          final tName = t.tableName.trim().toLowerCase();
+          if (oTbl == tName || oTbl.contains(tName) || tName.contains(oTbl)) {
+            matchedTable = t;
+            break;
+          }
+        }
+      }
+      if (matchedTable == null) {
+        for (final t in _tables) {
+          if (t.activeOrderId != null && t.activeOrderId == order.id) {
+            matchedTable = t;
+            break;
+          }
+        }
+      }
+      _selectedTable = matchedTable ?? (_tables.isNotEmpty ? _tables.first : null);
     } else {
-      // Assign this table to current order and KEEP the cart intact!
-      _selectedTable = table;
-      notifyListeners();
+      _selectedTable = null;
     }
+
+    _errorMessage = null;
+    notifyListeners();
   }
 
   Future<void> reopenOrderById(String orderId) async {
+    // 1. Immediately check local in-memory active orders first (Zero lag)
+    final memoryOrder = _activeOrders.where((o) => o.id == orderId).firstOrNull;
+    if (memoryOrder != null) {
+      reopenOrder(memoryOrder);
+      return;
+    }
+
+    // 2. Check local disk storage
+    try {
+      final diskOrders = LocalStorageService().getOrders();
+      final diskOrder = diskOrders.where((o) => o.id == orderId).firstOrNull;
+      if (diskOrder != null) {
+        reopenOrder(diskOrder);
+        return;
+      }
+    } catch (_) {}
+
+    // 3. Fallback to Supabase remote query
     try {
       _isLoading = true;
       notifyListeners();
@@ -950,39 +825,11 @@ class PosProvider extends ChangeNotifier {
           .from('orders')
           .select('*, order_items(*)')
           .eq('id', orderId)
-          .single();
+          .single()
+          .timeout(const Duration(seconds: 4));
 
-      final order = OrderModel.fromJson(response);
-      _currentActiveOrderId = order.id;
-      _currentActiveOrderNumber = order.orderNumber;
-      _currentActiveSessionId = order.tableSessionId;
-      _orderType = order.orderType;
-      _parcelCharge = order.parcelCharge;
-
-      customerNameController.text = order.customerName ?? '';
-      customerPhoneController.text = order.customerPhone ?? '';
-      deliveryAddressController.text = order.deliveryAddress ?? '';
-      deliveryNotesController.text = order.orderType == OrderType.parcel
-          ? OrderModel.parseParcelNotes(order.deliveryNotes).cleanNotes
-          : (order.deliveryNotes ?? '');
-
-      _cart.clear();
-      for (final item in order.items) {
-        _cart.add(item);
-      }
-      _discount = order.discount;
-      _tax = order.tax;
-
-      // Find matching table if dine in
-      if (order.tableSessionId != null && order.orderType == OrderType.dineIn) {
-        final table = _tables.firstWhere(
-          (t) => t.activeSessionId == order.tableSessionId || t.activeOrderId == order.id,
-          orElse: () => _selectedTable ?? (_tables.isNotEmpty ? _tables.first : null)!,
-        );
-        _selectedTable = table;
-      } else {
-        _selectedTable = null;
-      }
+      final remoteOrder = OrderModel.fromJson(response);
+      reopenOrder(remoteOrder);
     } catch (e) {
       _errorMessage = 'Could not reopen order: $e';
     } finally {
@@ -1106,16 +953,42 @@ class PosProvider extends ChangeNotifier {
   // Save / Keep Active Order
   // --------------------------------------------------------------------------
   Future<bool> saveOrder({bool resetCart = true}) async {
+    if (_isSavingOrder) return false;
+
     if (_cart.isEmpty) {
       _errorMessage = 'Cannot save an empty order.';
       notifyListeners();
       return false;
     }
 
-    if (_orderType == OrderType.dineIn && _selectedTable == null) {
-      _errorMessage = 'Please select a table for Dine-In order.';
-      notifyListeners();
-      return false;
+    if (_orderType == OrderType.dineIn) {
+      if (_selectedTable == null) {
+        _errorMessage = 'Please select a dining table for Dine-In order.';
+        notifyListeners();
+        return false;
+      }
+
+      // Check if table is already occupied by a different active order
+      final occupiedByOther = _activeOrders.where((o) {
+        if (!o.isOpen || o.orderType != OrderType.dineIn || o.id == _currentActiveOrderId) {
+          return false;
+        }
+        if (o.tableDisplay != null && o.tableDisplay!.trim().isNotEmpty) {
+          final curTbl = _selectedTable!.tableName.trim().toLowerCase();
+          final ordTbl = o.tableDisplay!.trim().toLowerCase();
+          if (curTbl == ordTbl) return true;
+          if (curTbl.replaceAll('table ', 't') == ordTbl.replaceAll('table ', 't')) return true;
+          if (ordTbl.contains(curTbl)) return true;
+        }
+        return false;
+      }).firstOrNull;
+
+      if (occupiedByOther != null) {
+        _errorMessage =
+            'Table ${_selectedTable!.tableName} is currently occupied by Order #${occupiedByOther.displayOrderNumber}. Please select another table or edit that order.';
+        notifyListeners();
+        return false;
+      }
     }
 
     final phone = customerPhoneController.text.trim();
@@ -1143,275 +1016,67 @@ class PosProvider extends ChangeNotifier {
       }
     }
 
+    _isSavingOrder = true;
     try {
       _isLoading = true;
       notifyListeners();
 
-      String orderId = '';
-      String orderNumber = '';
+      final effectiveParcelCharge = _orderType == OrderType.parcel ? _parcelCharge : 0.0;
+      final effectiveNotes = deliveryNotesController.text.trim().isEmpty ? null : deliveryNotesController.text.trim();
 
-      final effectiveNotes = _orderType == OrderType.parcel
-          ? OrderModel.formatParcelNotes(_parcelCharge, deliveryNotesController.text)
-          : (deliveryNotesController.text.trim().isEmpty ? null : deliveryNotesController.text.trim());
+      final orderId = _currentActiveOrderId ?? UuidUtil.newUuid();
+      final bool isNewOrderNumber = _currentActiveOrderNumber == null;
+      final orderNumber = _currentActiveOrderNumber ?? await OfflineSyncService().generateOfflineBillNumber(
+        knownOrders: _activeOrders,
+        knownBills: _recentBills,
+        commitSequence: false, // Phase 5: Don't advance counter until write to disk succeeds
+      );
 
-      bool remoteSuccess = false;
-      if (OfflineSyncService().isOnline) {
-        try {
-          if (_currentActiveOrderId != null) {
-            // Update existing order
-            orderId = _currentActiveOrderId!;
-            orderNumber = _currentActiveOrderNumber!;
+      _currentActiveOrderId = orderId;
+      _currentActiveOrderNumber = orderNumber;
 
-            await _supabase.from('orders').update({
-              'subtotal': subtotal,
-              'discount': _discount,
-              'tax': _tax,
-              'total_amount': totalAmount,
-              'customer_name': customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-              'customer_phone': customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-              'delivery_address': deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-              'delivery_notes': effectiveNotes,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            }).eq('id', orderId).timeout(const Duration(seconds: 3));
+      final now = DateTime.now();
+      final localOrder = OrderModel(
+        id: orderId,
+        orderNumber: orderNumber,
+        orderType: _orderType,
+        status: 'OPEN',
+        customerName: customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
+        customerPhone: customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
+        deliveryAddress: deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
+        deliveryNotes: effectiveNotes,
+        subtotal: subtotal,
+        discount: _discount,
+        tax: _tax,
+        parcelCharge: effectiveParcelCharge,
+        totalAmount: totalAmount,
+        createdAt: now,
+        items: List.from(_cart),
+        tableDisplay: _orderType == OrderType.dineIn ? _selectedTable?.tableName : null,
+      );
 
-            // Replace order items
-            await _supabase.from('order_items').delete().eq('order_id', orderId).timeout(const Duration(seconds: 3));
-          } else {
-            // Create new order
-            if (_orderType == OrderType.dineIn) {
-              // Atomic procedure to create session and open order
-              final rpcResp = await _supabase.rpc('create_dine_in_session', params: {
-                'p_table_id': _selectedTable!.id,
-                'p_guest_count': _selectedTable!.capacity,
-              }).timeout(const Duration(seconds: 3));
+      // 1. Save to in-memory active orders & local storage immediately (Zero lag!)
+      _activeOrders.removeWhere((o) => o.id == orderId);
+      _activeOrders.insert(0, localOrder);
+      LocalStorageService().upsertOrder(localOrder);
 
-              orderId = rpcResp['order_id'] as String;
-              orderNumber = rpcResp['order_number'] as String;
-              _currentActiveSessionId = rpcResp['session_id'] as String;
-
-              // Update customer details on newly created dine-in order if provided
-              if (customerNameController.text.trim().isNotEmpty ||
-                  customerPhoneController.text.trim().isNotEmpty) {
-                try {
-                  await _supabase.from('orders').update({
-                    'customer_name': customerNameController.text.trim().isEmpty
-                        ? null
-                        : customerNameController.text.trim(),
-                    'customer_phone': customerPhoneController.text.trim().isEmpty
-                        ? null
-                        : customerPhoneController.text.trim(),
-                  }).eq('id', orderId).timeout(const Duration(seconds: 2));
-                } catch (_) {}
-              }
-            } else {
-              // Walkin, Parcel, or Delivery
-              final numResp = await _supabase.rpc('generate_order_number').timeout(const Duration(seconds: 3));
-              orderNumber = numResp as String;
-
-              final orderInsert = await _supabase.from('orders').insert({
-                'order_number': orderNumber,
-                'order_type': _orderType.dbValue,
-                'status': 'OPEN',
-                'customer_name': customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-                'customer_phone': customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-                'delivery_address': deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-                'delivery_notes': effectiveNotes,
-                'subtotal': subtotal,
-                'discount': _discount,
-                'tax': _tax,
-                'total_amount': totalAmount,
-              }).select('id').single().timeout(const Duration(seconds: 3));
-
-              orderId = orderInsert['id'] as String;
-            }
-
-            _currentActiveOrderId = orderId;
-            _currentActiveOrderNumber = orderNumber;
+      // Phase 5: Strictly commit the assigned sequence floor now that it is persisted locally
+      if (isNewOrderNumber) {
+        final parts = orderNumber.split('-');
+        if (parts.length >= 2) {
+          final seq = int.tryParse(parts[1]);
+          if (seq != null) {
+            await OfflineSyncService().commitBillSequence(seq);
           }
-
-          // Customer Data Collection: Record/Upsert to customers table
-          try {
-            await _supabase.from('customers').upsert({
-              'phone': customerPhoneController.text.trim(),
-              'name': customerNameController.text.trim(),
-              'last_order_at': DateTime.now().toUtc().toIso8601String(),
-            }, onConflict: 'phone').timeout(const Duration(seconds: 2));
-          } catch (_) {}
-
-          // Insert Order Items
-          final itemsToInsert = _cart.map((item) => {
-            'order_id': orderId,
-            'shop_id': item.shopId,
-            'product_id': item.productId,
-            'product_name': item.productName,
-            'quantity': item.quantity,
-            'unit_price': item.unitPrice,
-            'subtotal': item.subtotal,
-            'notes': item.notes,
-          }).toList();
-
-          await _supabase.from('order_items').insert(itemsToInsert).timeout(const Duration(seconds: 3));
-
-          // Persist latest subtotal, tax, discount, total_amount, and customer details to orders table
-          await _supabase.from('orders').update({
-            'subtotal': subtotal,
-            'discount': _discount,
-            'tax': _tax,
-            'total_amount': totalAmount,
-            'customer_name': customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-            'customer_phone': customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-            'delivery_address': deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-            'delivery_notes': effectiveNotes,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          }).eq('id', orderId).timeout(const Duration(seconds: 2));
-
-          // If a bill already exists for this order, ensure bills table is kept strictly synchronized with totalAmount
-          try {
-            await _supabase.from('bills').update({
-              'subtotal': subtotal,
-              'discount': _discount,
-              'tax': _tax,
-              'total_amount': totalAmount,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            }).eq('order_id', orderId).timeout(const Duration(seconds: 2));
-          } catch (_) {}
-
-          // If delivery order, automatically generate bill so Payment Counter and Delivery Boy see it immediately
-          if (_orderType == OrderType.delivery) {
-            try {
-              await _supabase.rpc('print_bill_transaction', params: {
-                'p_order_id': orderId,
-                'p_discount': _discount,
-                'p_tax': _tax,
-              }).timeout(const Duration(seconds: 3));
-              await _supabase.from('bills').update({'total_amount': totalAmount}).eq('order_id', orderId);
-            } catch (_) {
-              try {
-                final exists = await _supabase.from('bills').select('id').eq('order_id', orderId).maybeSingle();
-                if (exists == null) {
-                  final bNum = await OfflineSyncService().generateOfflineBillNumber();
-                  await _supabase.from('bills').insert({
-                    'bill_number': bNum,
-                    'order_id': orderId,
-                    'subtotal': subtotal,
-                    'discount': _discount,
-                    'tax': _tax,
-                    'total_amount': totalAmount,
-                    'paid_amount': 0.0,
-                    'current_version': 1,
-                    'status': 'PRINTED',
-                    'payment_method': 'PENDING',
-                    'payment_status': 'UNPAID',
-                  });
-                }
-              } catch (_) {}
-            }
-          }
-
-          remoteSuccess = true;
-        } catch (netErr) {
-          OfflineSyncService().markOffline();
-          debugPrint('[PosProvider] Remote Supabase save failed/timed out: $netErr. Falling back to offline queue.');
         }
       }
 
-      if (!remoteSuccess) {
-        // Generate offline order number & queue locally with standard UUID
-        orderNumber = await OfflineSyncService().generateOfflineOrderNumber();
-        orderId = UuidUtil.newUuid();
-
-        _currentActiveOrderId = orderId;
-        _currentActiveOrderNumber = orderNumber;
-
-        final cutoff = computeBusinessDayCutoff();
-        final bizDateStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
-        final nowIso = DateTime.now().toUtc().toIso8601String();
-
-        final orderData = {
-          'id': orderId,
-          'order_number': orderNumber,
-          'order_type': _orderType.dbValue,
-          'status': 'OPEN',
-          'business_date': bizDateStr,
-          'customer_name': customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-          'customer_phone': customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-          'delivery_address': deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-          'delivery_notes': effectiveNotes,
-          'subtotal': subtotal,
-          'discount': _discount,
-          'tax': _tax,
-          'total_amount': totalAmount,
-          'created_at': nowIso,
-          'updated_at': nowIso,
-        };
-
-        final itemsToInsert = _cart.map((item) => {
-          'id': UuidUtil.newUuid(),
-          'order_id': orderId,
-          'shop_id': item.shopId,
-          'product_id': item.productId,
-          'product_name': item.productName,
-          'quantity': item.quantity,
-          'unit_price': item.unitPrice,
-          'subtotal': item.subtotal,
-          'notes': item.notes,
-        }).toList();
-
-        await OfflineSyncService().enqueue('SAVE_ORDER', {
-          'order': orderData,
-          'items': itemsToInsert,
-        });
-
-        // Add to in-memory active orders immediately
-        final localOrder = OrderModel(
-          id: orderId,
-          orderNumber: orderNumber,
-          orderType: _orderType,
-          status: 'OPEN',
-          customerName: customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-          customerPhone: customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-          deliveryAddress: deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-          deliveryNotes: effectiveNotes,
-          subtotal: subtotal,
-          discount: _discount,
-          tax: _tax,
-          totalAmount: totalAmount,
-          createdAt: DateTime.now(),
-          items: List.from(_cart),
-          tableDisplay: _orderType == OrderType.dineIn ? _selectedTable?.tableName : null,
-        );
-        _activeOrders.removeWhere((o) => o.id == orderId);
-        _activeOrders.insert(0, localOrder);
-        LocalStorageService().upsertOrder(localOrder);
-      } else {
-        // Also persist online saved order to local disk cache
-        final savedOrder = OrderModel(
-          id: orderId,
-          orderNumber: orderNumber,
-          orderType: _orderType,
-          status: 'OPEN',
-          customerName: customerNameController.text.trim().isEmpty ? null : customerNameController.text.trim(),
-          customerPhone: customerPhoneController.text.trim().isEmpty ? null : customerPhoneController.text.trim(),
-          deliveryAddress: deliveryAddressController.text.trim().isEmpty ? null : deliveryAddressController.text.trim(),
-          deliveryNotes: effectiveNotes,
-          subtotal: subtotal,
-          discount: _discount,
-          tax: _tax,
-          totalAmount: totalAmount,
-          createdAt: DateTime.now(),
-          items: List.from(_cart),
-          tableDisplay: _orderType == OrderType.dineIn ? _selectedTable?.tableName : null,
-        );
-        LocalStorageService().upsertOrder(savedOrder);
+      // 2. Synchronize table occupancy in local system immediately!
+      if (_orderType == OrderType.dineIn && _selectedTable != null) {
+        syncTableOccupancyFromActiveOrders();
       }
 
-      // Trigger data refreshes in background so saveOrder returns immediately
-      loadTables();
-      loadActiveOrders();
-      loadRecentBills();
-      loadDeliveryOrders();
-
-      // Reset cart and active order so the POS terminal is fresh and ready for the next order
+      // 3. Reset cart and active order so POS terminal is instantly ready for next order
       if (resetCart) {
         _clearCartInternal();
         _currentActiveOrderId = null;
@@ -1420,1028 +1085,637 @@ class PosProvider extends ChangeNotifier {
         _selectedTable = null;
       }
 
+      _isLoading = false;
+      _errorMessage = null;
+      notifyListeners();
+
+      // 4. Background remote sync to Supabase (zero waiting for staff)
+      scheduleMicrotask(() async {
+        await _syncOrderToRemote(localOrder);
+      });
+
       return true;
     } catch (e) {
       _errorMessage = 'Failed to save order: $e';
-      return false;
-    } finally {
       _isLoading = false;
       notifyListeners();
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Print Bill (First Print: Version 1 / Unpaid; Edit: Version 2, 3...)
-  // --------------------------------------------------------------------------
-  Future<Bill?> printBill() async {
-    if (_isProcessingBilling) return null;
-    if (_cart.isEmpty) {
-      _errorMessage = 'Cannot print bill with empty cart.';
-      notifyListeners();
-      return null;
-    }
-
-    if (_orderType == OrderType.dineIn && _selectedTable == null) {
-      _errorMessage = 'Please select a table for Dine-In order.';
-      notifyListeners();
-      return null;
-    }
-
-    final phone = customerPhoneController.text.trim();
-    if (phone.isNotEmpty && !RegExp(r'^\d{10}$').hasMatch(phone)) {
-      _errorMessage = 'Customer Phone must be exactly 10 digits.';
-      notifyListeners();
-      return null;
-    }
-
-    _isProcessingBilling = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      // Snapshot cart state before saving or billing
-      final cartSnapshot = List<OrderItem>.from(_cart);
-      final double snapshotSubtotal = subtotal;
-      final double snapshotTotal = totalAmount;
-      final double snapshotDiscount = _discount;
-      final double snapshotTax = _tax;
-      final double snapshotParcelCharge = _parcelCharge;
-      final DiningTable? snapshotTable = _selectedTable;
-      final OrderType snapshotOrderType = _orderType;
-      final String? custName = customerNameController.text.trim().isNotEmpty
-          ? customerNameController.text.trim()
-          : null;
-      final String? custPhone = customerPhoneController.text.trim().isNotEmpty
-          ? customerPhoneController.text.trim()
-          : null;
-      final String? delivAddress = deliveryAddressController.text.trim().isNotEmpty
-          ? deliveryAddressController.text.trim()
-          : null;
-
-      // 1. Ensure order is saved in database first WITHOUT resetting cart
-      if (_currentActiveOrderId == null) {
-        final saved = await saveOrder(resetCart: false);
-        if (!saved || _currentActiveOrderId == null) {
-          throw Exception('Failed to initialize order before billing.');
-        }
-      } else {
-        await saveOrder(resetCart: false);
-      }
-
-      String billId = '';
-      String billNumber = '';
-      int versionNumber = 1;
-      double currentSubtotal = snapshotSubtotal;
-      double currentTotal = snapshotTotal;
-      String currentStatus = 'PRINTED';
-      double paidAmt = 0.0;
-      final effectiveNotes = snapshotOrderType == OrderType.parcel
-          ? OrderModel.formatParcelNotes(snapshotParcelCharge, deliveryNotesController.text)
-          : (deliveryNotesController.text.trim().isEmpty ? null : deliveryNotesController.text.trim());
-
-      bool isOfflineBill = !OfflineSyncService().isOnline || _currentActiveOrderId!.startsWith('OFFLINE_');
-
-      // Check if we are updating an existing printed bill (Version 2+)
-      if (_activeBillForEdit != null) {
-        billId = _activeBillForEdit!.id;
-        billNumber = _activeBillForEdit!.billNumber;
-        versionNumber = _activeBillForEdit!.currentVersion + 1;
-        paidAmt = _activeBillForEdit!.paidAmount;
-
-        if (!isOfflineBill) {
-          try {
-            final resp = await _supabase.rpc('update_bill_version_transaction', params: {
-              'p_bill_id': billId,
-              'p_discount': snapshotDiscount,
-              'p_tax': snapshotTax,
-              'p_print_reason': 'Items updated',
-            }).timeout(const Duration(seconds: 3));
-            if (resp != null) {
-              billId = resp['bill_id'] as String? ?? billId;
-              billNumber = resp['bill_number'] as String? ?? billNumber;
-              versionNumber = (resp['version_number'] as num?)?.toInt() ?? versionNumber;
-              currentTotal = (resp['total_amount'] as num?)?.toDouble() ?? currentTotal;
-              currentStatus = resp['status'] as String? ?? 'PRINTED';
-              paidAmt = (resp['paid_amount'] as num?)?.toDouble() ?? paidAmt;
-            }
-          } catch (_) {
-            isOfflineBill = true;
-          }
-        }
-      } else {
-        // Initial Print (Version 1)
-        if (!isOfflineBill) {
-          try {
-            final response = await _supabase.rpc('print_bill_transaction', params: {
-              'p_order_id': _currentActiveOrderId,
-              'p_discount': snapshotDiscount,
-              'p_tax': snapshotTax,
-            }).timeout(const Duration(seconds: 3));
-
-            billId = response['bill_id'] as String;
-            billNumber = response['bill_number'] as String;
-            if (billNumber.length > 3 || billNumber.contains('-')) {
-              try {
-                final cutoff = PosProvider.computeBusinessDayCutoff();
-                final bizDateStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
-                final billsCountResp = await _supabase
-                    .from('bills')
-                    .select('id')
-                    .gte('created_at', cutoff.toUtc().toIso8601String());
-                final count = (billsCountResp as List).length;
-                final cleanNum = count.toString().padLeft(3, '0');
-                billNumber = cleanNum;
-                await _supabase.from('bills').update({
-                  'bill_number': cleanNum,
-                  'business_date': bizDateStr,
-                }).eq('id', billId);
-              } catch (_) {
-                billNumber = await OfflineSyncService().generateOfflineBillNumber();
-                try {
-                  await _supabase.from('bills').update({'bill_number': billNumber}).eq('id', billId);
-                } catch (_) {}
-              }
-            }
-            versionNumber = (response['version_number'] as num?)?.toInt() ?? 1;
-            currentTotal = (response['total_amount'] as num?)?.toDouble() ?? currentTotal;
-            currentStatus = response['status'] as String? ?? 'PRINTED';
-
-            if ((snapshotTotal - currentTotal).abs() > 0.001 || snapshotOrderType == OrderType.parcel || snapshotOrderType == OrderType.delivery) {
-              currentTotal = snapshotTotal;
-              try {
-                await _supabase.from('bills').update({'total_amount': currentTotal}).eq('id', billId);
-                await _supabase.from('bill_versions').update({'total_amount': currentTotal}).eq('bill_id', billId).eq('version_number', versionNumber);
-              } catch (_) {}
-            }
-          } catch (_) {
-            isOfflineBill = true;
-          }
-        }
-
-        if (isOfflineBill) {
-          billId = UuidUtil.newUuid();
-          billNumber = await OfflineSyncService().generateOfflineBillNumber();
-          versionNumber = 1;
-          currentTotal = snapshotTotal;
-          currentStatus = 'PRINTED';
-        }
-      }
-
-      final cutoff = PosProvider.computeBusinessDayCutoff();
-      final bizDateStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
-      final nowTime = DateTime.now();
-
-      final billObj = Bill(
-        id: billId,
-        billNumber: billNumber,
-        currentVersion: versionNumber,
-        orderId: _currentActiveOrderId!,
-        orderNumber: _currentActiveOrderNumber,
-        orderType: snapshotOrderType.displayName,
-        subtotal: currentSubtotal,
-        discount: snapshotDiscount,
-        tax: snapshotTax,
-        parcelCharge: snapshotParcelCharge,
-        totalAmount: currentTotal,
-        paidAmount: paidAmt,
-        status: currentStatus,
-        paymentMethod: 'PENDING',
-        paymentStatus: paidAmt >= currentTotal ? 'PAID' : 'UNPAID',
-        tableDisplay: snapshotTable?.tableName,
-        customerName: custName,
-        customerPhone: custPhone,
-        deliveryAddress: delivAddress,
-        deliveryNotes: effectiveNotes,
-        createdAt: nowTime,
-        printedAt: nowTime,
-        items: cartSnapshot
-            .map((i) => BillItem(
-                  id: UuidUtil.newUuid(),
-                  billId: billId,
-                  shopId: i.shopId,
-                  shopName: i.shopName,
-                  productId: i.productId,
-                  productName: i.productName,
-                  quantity: i.quantity,
-                  unitPrice: i.unitPrice,
-                  subtotal: i.subtotal,
-                ))
-            .toList(),
-      );
-
-      // If offline, enqueue to sync service so it pushes seamlessly once reconnected
-      if (isOfflineBill) {
-        await OfflineSyncService().enqueue('SAVE_BILL', {
-          'bill': {
-            'id': billObj.id,
-            'bill_number': billObj.billNumber,
-            'business_date': bizDateStr,
-            'order_id': billObj.orderId,
-            'subtotal': billObj.subtotal,
-            'discount': billObj.discount,
-            'tax': billObj.tax,
-            'total_amount': billObj.totalAmount,
-            'paid_amount': billObj.paidAmount,
-            'current_version': billObj.currentVersion,
-            'status': billObj.status,
-            'payment_status': billObj.paymentStatus,
-            'payment_method': billObj.paymentMethod,
-            'created_at': billObj.createdAt.toUtc().toIso8601String(),
-            'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
-          },
-          'bill_items': billObj.items.map((i) => {
-            'id': i.id,
-            'bill_id': billObj.id,
-            'shop_id': i.shopId,
-            'product_id': i.productId,
-            'product_name': i.productName,
-            'quantity': i.quantity,
-            'unit_price': i.unitPrice,
-            'subtotal': i.subtotal,
-          }).toList(),
-        });
-      }
-
-      // Persist to local storage disk cache immediately
-      LocalStorageService().upsertBill(billObj);
-
-      // Print thermal bill immediately or save directly to PDF storage
-      await printBillReceipt(billObj);
-
-      // Update local in-memory collections so the bill shows immediately in Payments
-      _recentBills.removeWhere((b) => b.id == billObj.id);
-      _recentBills.insert(0, billObj);
-      if (_currentActiveOrderId != null) {
-        _activeOrders.removeWhere((o) => o.id == _currentActiveOrderId);
-        LocalStorageService().deleteOrder(_currentActiveOrderId!);
-      }
-
-      // Reset editing and active order states ONLY AFTER billing is completely done
-      _activeBillForEdit = null;
-      _clearCartInternal();
-      _currentActiveOrderId = null;
-      _currentActiveOrderNumber = null;
-      _currentActiveSessionId = null;
-      _selectedTable = null;
-
-      // Refresh background data
-      await Future.wait([
-        loadTables(),
-        loadActiveOrders(),
-        loadRecentBills(),
-      ]);
-
-      return billObj;
-    } catch (e) {
-      _errorMessage = 'Print Bill failed: $e';
-      return null;
+      return false;
     } finally {
-      _isProcessingBilling = false;
-      notifyListeners();
+      _isSavingOrder = false;
     }
   }
 
-  /// Generates and prints/saves bill directly for an existing active order (from Active Orders screen)
-  /// Moves the order to Payments and does not affect the active POS draft cart!
-  Future<({Bill? bill, PrintResult result})> printBillForOrder(OrderModel order) async {
+  /// Cancels an open order: frees the table, removes from active orders, and updates Supabase
+  Future<bool> cancelOrder(OrderModel order) async {
     try {
       _isLoading = true;
       notifyListeners();
 
-      // If order passed has empty items, refresh from database first to be certain
-      var effectiveOrder = order;
-      if (effectiveOrder.items.isEmpty) {
-        try {
-          final fresh = await _supabase
-              .from('orders')
-              .select('*, order_items(*)')
-              .eq('id', order.id)
-              .single();
-          final freshOrder = OrderModel.fromJson(fresh);
-          if (freshOrder.items.isNotEmpty) {
-            effectiveOrder = freshOrder;
+      // 1. Find and free the associated dining table
+      DiningTable? targetTable;
+      if (order.orderType == OrderType.dineIn) {
+        targetTable = _tables.where((t) {
+          if (order.tableDisplay != null && order.tableDisplay!.isNotEmpty) {
+            final oTbl = order.tableDisplay!.trim().toLowerCase();
+            final tName = t.tableName.trim().toLowerCase();
+            if (oTbl == tName || oTbl.contains(tName)) return true;
           }
-        } catch (_) {}
+          return t.activeOrderId == order.id;
+        }).firstOrNull;
       }
 
-      final double ordSubtotal = effectiveOrder.subtotal > 0
-          ? effectiveOrder.subtotal
-          : effectiveOrder.items.fold(0.0, (sum, i) => sum + i.subtotal);
-      final double ordTotal = effectiveOrder.totalAmount > 0 ? effectiveOrder.totalAmount : ordSubtotal;
-
-      String billId = '';
-      String billNumber = '';
-      int versionNumber = 1;
-      double currentTotal = ordTotal;
-      String currentStatus = 'PRINTED';
-      double paidAmt = 0.0;
-
-      bool isOfflineBill = !OfflineSyncService().isOnline || effectiveOrder.id.startsWith('OFFLINE_');
-
-      // Check if bill already exists for this order
-      Map<String, dynamic>? existingBill;
-      if (!isOfflineBill) {
-        try {
-          existingBill = await _supabase.from('bills').select('*').eq('order_id', effectiveOrder.id).maybeSingle().timeout(const Duration(seconds: 2));
-        } catch (_) {
-          isOfflineBill = true;
+      // Free table locally
+      if (targetTable != null) {
+        final tIdx = _tables.indexWhere((t) => t.id == targetTable!.id);
+        if (tIdx >= 0) {
+          _tables[tIdx] = _tables[tIdx].copyWith(
+            status: 'AVAILABLE',
+            activeOrderId: null,
+            activeOrderNumber: null,
+            activeOrderTotal: null,
+            activeSessionId: null,
+          );
         }
       }
 
-      if (existingBill != null) {
-        billId = existingBill['id'] as String;
-        billNumber = existingBill['bill_number'] as String;
-        versionNumber = (existingBill['current_version'] as num?)?.toInt() ?? 1;
-        currentTotal = (existingBill['total_amount'] as num).toDouble();
-        paidAmt = (existingBill['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      // 2. Remove order from active orders and mark terminal so it is never re-imported
+      _activeOrders.removeWhere((o) => o.id == order.id);
+      LocalStorageService().markOrderTerminal(order.id);
+      LocalStorageService().deleteOrder(order.id);
 
-        // Keep bill synchronized with latest order totals
-        try {
-          await _supabase.from('bills').update({
-            'subtotal': ordSubtotal,
-            'discount': effectiveOrder.discount,
-            'tax': effectiveOrder.tax,
-            'total_amount': ordTotal,
-            'status': 'PRINTED',
-            'payment_status': paidAmt >= ordTotal ? 'PAID' : 'UNPAID',
-            'payment_method': paidAmt >= ordTotal ? (existingBill['payment_method'] ?? 'CASH') : 'PENDING',
-            'printed_at': DateTime.now().toUtc().toIso8601String(),
-          }).eq('id', billId).timeout(const Duration(seconds: 2));
-        } catch (_) {}
-      } else {
-        if (!isOfflineBill) {
-          try {
-            final response = await _supabase.rpc('print_bill_transaction', params: {
-              'p_order_id': effectiveOrder.id,
-              'p_discount': effectiveOrder.discount,
-              'p_tax': effectiveOrder.tax,
-            }).timeout(const Duration(seconds: 3));
-            billId = response['bill_id'] as String;
-            billNumber = response['bill_number'] as String;
-            versionNumber = (response['version_number'] as num?)?.toInt() ?? 1;
-            currentTotal = (response['total_amount'] as num?)?.toDouble() ?? ordTotal;
-            currentStatus = response['status'] as String? ?? 'PRINTED';
-            paidAmt = (response['paid_amount'] as num?)?.toDouble() ?? 0.0;
-          } catch (_) {
-            isOfflineBill = true;
-          }
-        }
-
-        if (isOfflineBill) {
-          billId = UuidUtil.newUuid();
-          billNumber = await OfflineSyncService().generateOfflineBillNumber();
-          versionNumber = 1;
-          currentTotal = ordTotal;
-          currentStatus = 'PRINTED';
-        }
-      }
-
-      final cutoff = PosProvider.computeBusinessDayCutoff();
-      final bizDateStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
-      final nowTime = DateTime.now();
-
-      // Construct Bill object
-      final billObj = Bill(
-        id: billId,
-        billNumber: billNumber,
-        currentVersion: versionNumber,
-        orderId: effectiveOrder.id,
-        orderNumber: effectiveOrder.orderNumber,
-        orderType: effectiveOrder.orderType.displayName,
-        subtotal: ordSubtotal,
-        discount: effectiveOrder.discount,
-        tax: effectiveOrder.tax,
-        parcelCharge: effectiveOrder.parcelCharge,
-        totalAmount: currentTotal,
-        paidAmount: paidAmt,
-        status: currentStatus,
-        paymentMethod: 'PENDING',
-        paymentStatus: paidAmt >= currentTotal ? 'PAID' : 'UNPAID',
-        tableDisplay: effectiveOrder.tableDisplay ?? getTableForOrder(effectiveOrder),
-        customerName: effectiveOrder.customerName,
-        customerPhone: effectiveOrder.customerPhone,
-        deliveryAddress: effectiveOrder.deliveryAddress,
-        deliveryNotes: effectiveOrder.deliveryNotes,
-        createdAt: nowTime,
-        printedAt: nowTime,
-        items: effectiveOrder.items.map((i) => BillItem(
-          id: UuidUtil.newUuid(),
-          billId: billId,
-          shopId: i.shopId,
-          shopName: i.shopName,
-          productId: i.productId,
-          productName: i.productName,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice,
-          subtotal: i.subtotal,
-        )).toList(),
-      );
-
-      if (isOfflineBill) {
-        await OfflineSyncService().enqueue('SAVE_BILL', {
-          'bill': {
-            'id': billObj.id,
-            'bill_number': billObj.billNumber,
-            'business_date': bizDateStr,
-            'order_id': billObj.orderId,
-            'subtotal': billObj.subtotal,
-            'discount': billObj.discount,
-            'tax': billObj.tax,
-            'total_amount': billObj.totalAmount,
-            'paid_amount': billObj.paidAmount,
-            'current_version': billObj.currentVersion,
-            'status': billObj.status,
-            'payment_status': billObj.paymentStatus,
-            'payment_method': billObj.paymentMethod,
-            'created_at': billObj.createdAt.toUtc().toIso8601String(),
-            'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
-          },
-          'bill_items': billObj.items.map((i) => {
-            'id': i.id,
-            'bill_id': billObj.id,
-            'shop_id': i.shopId,
-            'product_id': i.productId,
-            'product_name': i.productName,
-            'quantity': i.quantity,
-            'unit_price': i.unitPrice,
-            'subtotal': i.subtotal,
-          }).toList(),
-        });
-      }
-
-      // Persist to local disk cache immediately
-      LocalStorageService().upsertBill(billObj);
-
-      // Print to thermal printer if connected, or save PDF to local storage
-      final printResult = await ReceiptPrinter.printBill(billObj);
-
-      // Immediately move from active orders to payments in-memory
-      _activeOrders.removeWhere((o) => o.id == effectiveOrder.id);
-      LocalStorageService().deleteOrder(effectiveOrder.id);
-      _recentBills.removeWhere((b) => b.id == billId);
-      _recentBills.insert(0, billObj);
-      notifyListeners();
-
-      // Trigger background refreshes
-      loadTables();
-      loadActiveOrders();
-      loadRecentBills();
-
-      return (bill: billObj, result: printResult);
-    } catch (e) {
-      _errorMessage = 'Error printing bill: $e';
-      return (
-        bill: null,
-        result: PrintResult(
-          success: false,
-          printedToThermal: false,
-          message: 'Error printing bill: $e',
-        ),
-      );
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Bill Reopening for Edit (Customer adds item -> Version 2, same Bill #)
-  // --------------------------------------------------------------------------
-  void reopenBillForEdit(Bill bill) {
-    _activeBillForEdit = bill;
-    _currentActiveOrderId = bill.orderId;
-    _currentActiveOrderNumber = bill.orderNumber;
-
-    if (bill.orderType != null) {
-      if (bill.orderType!.toUpperCase().contains('PARCEL')) {
-        _orderType = OrderType.parcel;
-        _parcelCharge = bill.parcelCharge;
-      } else if (bill.orderType!.toUpperCase().contains('WALK') ||
-          bill.orderType!.toUpperCase().contains('TAKE')) {
-        _orderType = OrderType.walkIn;
-      } else if (bill.orderType!.toUpperCase().contains('DELIV')) {
-        _orderType = OrderType.delivery;
-      } else {
-        _orderType = OrderType.dineIn;
-      }
-    }
-
-    customerNameController.text = bill.customerName ?? '';
-    customerPhoneController.text = bill.customerPhone ?? '';
-    deliveryAddressController.text = bill.deliveryAddress ?? '';
-    _discount = bill.discount;
-    _tax = bill.tax;
-
-    if (bill.tableDisplay != null && _tables.isNotEmpty) {
-      final cleanTable = bill.tableDisplay!.split('+').first.trim().toLowerCase();
-      _selectedTable = _tables.firstWhere(
-        (t) =>
-            t.tableName.toLowerCase() == cleanTable ||
-            t.tableNumber.toString() == cleanTable,
-        orElse: () => _tables.first,
-      );
-    }
-
-    _cart.clear();
-    for (final item in bill.items) {
-      final shop = _shops.firstWhere(
-        (s) => s.id == item.shopId,
-        orElse: () => Shop(
-          id: item.shopId,
-          name: item.shopName ?? 'Shop',
-          code: 'SH',
-          status: 'ACTIVE',
-          displayOrder: 1,
-          createdAt: DateTime.now(),
-        ),
-      );
-
-      _cart.add(OrderItem(
-        shopId: item.shopId,
-        shopName: shop.name,
-        productId: item.productId,
-        productName: item.productName,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        subtotal: item.subtotal,
-        minQuantity: item.quantity, // Locked: cannot be decreased or deleted
-      ));
-    }
-
-    notifyListeners();
-  }
-
-  void cancelBillEdit() {
-    _activeBillForEdit = null;
-    _clearCartInternal();
-    _currentActiveOrderId = null;
-    _currentActiveOrderNumber = null;
-    _selectedTable = null;
-    notifyListeners();
-  }
-
-  // --------------------------------------------------------------------------
-  // Update Bill Parcel Charge
-  // --------------------------------------------------------------------------
-  Future<bool> updateBillParcelCharge(String billId, double newParcelCharge) async {
-    try {
-      Bill? b;
-      try {
-        b = _recentBills.firstWhere((item) => item.id == billId);
-      } catch (_) {}
-
-      double sub = b?.subtotal ?? 0.0;
-      double disc = b?.discount ?? 0.0;
-      double tx = b?.tax ?? 0.0;
-      String? existingNotes = b?.deliveryNotes;
-      String orderId = b?.orderId ?? '';
-
-      if (b == null) {
-        final bResp = await _supabase.from('bills').select('subtotal, discount, tax, order_id').eq('id', billId).maybeSingle();
-        if (bResp != null) {
-          sub = (bResp['subtotal'] as num?)?.toDouble() ?? 0.0;
-          disc = (bResp['discount'] as num?)?.toDouble() ?? 0.0;
-          tx = (bResp['tax'] as num?)?.toDouble() ?? 0.0;
-          orderId = bResp['order_id'] as String? ?? '';
-        }
-      }
-
-      final newTotal = (sub - disc + tx + newParcelCharge).clamp(0.0, double.infinity);
-      final newNotes = OrderModel.formatParcelNotes(newParcelCharge, existingNotes ?? '');
-      await _supabase.from('bills').update({'total_amount': newTotal}).eq('id', billId);
-      if (orderId.isNotEmpty) {
-        await _supabase.from('orders').update({
-          'total_amount': newTotal,
-          'delivery_notes': newNotes,
-        }).eq('id', orderId);
-      }
-      await loadRecentBills();
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Record Payment at Counter (Cash, GPay, Split)
-  // --------------------------------------------------------------------------
-  Future<bool> recordPayment({
-    required String billId,
-    required List<Map<String, dynamic>> payments,
-  }) async {
-    if (payments.isEmpty) return false;
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-
-    // Compute payment breakdown
-    double splitCash = 0.0;
-    double splitGPay = 0.0;
-    for (final p in payments) {
-      final m = (p['payment_method'] ?? p['method'] ?? 'CASH').toString().toUpperCase();
-      final a = (p['amount'] as num?)?.toDouble() ?? 0.0;
-      if (m == 'CASH') {
-        splitCash += a;
-      } else {
-        splitGPay += a;
-      }
-    }
-
-    final payMethod = (payments.length > 1 || (splitCash > 0 && splitGPay > 0))
-        ? 'SPLIT'
-        : (payments.first['method'] ?? payments.first['payment_method'] ?? 'CASH').toString().toUpperCase();
-
-    final splitTag = payMethod == 'SPLIT'
-        ? '[SPLIT:CASH=${splitCash.toStringAsFixed(2)},GPAY=${splitGPay.toStringAsFixed(2)}]'
-        : null;
-
-    // Cache exact payment breakdown locally so Reports screen and Receipt Dialog reflect it instantly
-    localPaymentsCache[billId] = payments.map((p) => {
-      'payment_method': (p['payment_method'] ?? p['method'] ?? 'CASH').toString().toUpperCase(),
-      'amount': (p['amount'] as num?)?.toDouble() ?? 0.0,
-      'status': 'COMPLETED',
-    }).toList();
-
-    double totalPaid = 0.0;
-    for (final p in payments) {
-      totalPaid += (p['amount'] as num?)?.toDouble() ?? 0.0;
-    }
-
-    // Immediately resolve local bill from in-memory or disk cache
-    Bill? localBill;
-    try {
-      localBill = _recentBills.firstWhere((b) => b.id == billId);
-    } catch (_) {
-      try {
-        localBill = LocalStorageService().getBills().firstWhere((b) => b.id == billId);
-      } catch (_) {}
-    }
-    String? orderId = localBill?.orderId;
-
-    final newPaymentRecords = payments.map((p) => PaymentRecord(
-      id: UuidUtil.newUuid(),
-      billId: billId,
-      paymentMethod: (p['payment_method'] ?? p['method'] ?? 'CASH').toString().toUpperCase(),
-      amount: (p['amount'] as num?)?.toDouble() ?? 0.0,
-      status: 'COMPLETED',
-      createdAt: DateTime.now(),
-    )).toList();
-
-    if (localBill != null) {
-      final updatedNotes = (payMethod == 'SPLIT' && splitTag != null)
-          ? (() {
-              final curr = localBill!.deliveryNotes ?? '';
-              final clean = curr.replaceAll(RegExp(r'\[SPLIT:[^\]]+\]', caseSensitive: false), '').trim();
-              return clean.isEmpty ? splitTag : '$clean $splitTag';
-            })()
-          : localBill.deliveryNotes;
-
-      final updatedBill = localBill.copyWith(
-        paidAmount: totalPaid,
-        status: 'PAID',
-        paymentStatus: 'PAID',
-        paymentMethod: payMethod,
-        deliveryNotes: updatedNotes,
-        payments: newPaymentRecords,
-      );
-
-      _recentBills.removeWhere((b) => b.id == billId);
-      _recentBills.insert(0, updatedBill);
-      LocalStorageService().upsertBill(updatedBill);
-    }
-
-    bool isOffline = !OfflineSyncService().isOnline || billId.startsWith('OFFLINE_');
-
-    if (!isOffline) {
-      try {
-        final resp = await _supabase.rpc('record_bill_payment_transaction', params: {
-          'p_bill_id': billId,
-          'p_payments': payments,
-        }).timeout(const Duration(seconds: 3));
-
-        if (resp != null && resp['success'] != true) {
-          throw Exception(resp['message'] ?? 'Payment recording failed.');
-        }
-
-        if (payMethod == 'SPLIT' && splitTag != null && orderId != null) {
-          try {
-            final ordResp = await _supabase.from('orders').select('delivery_notes').eq('id', orderId).maybeSingle().timeout(const Duration(seconds: 2));
-            final currentNotes = ordResp?['delivery_notes'] as String? ?? '';
-            final cleanNotes = currentNotes.replaceAll(RegExp(r'\[SPLIT:[^\]]+\]', caseSensitive: false), '').trim();
-            final updatedNotes = cleanNotes.isEmpty ? splitTag : '$cleanNotes $splitTag';
-            await _supabase.from('orders').update({
-              'status': 'COMPLETED',
-              'delivery_notes': updatedNotes,
-            }).eq('id', orderId).timeout(const Duration(seconds: 2));
-          } catch (_) {}
-        }
-      } catch (netErr) {
-        OfflineSyncService().markOffline();
-        isOffline = true;
-      }
-    }
-
-    if (isOffline) {
-      final paymentRows = payments.map((p) => {
-        'id': UuidUtil.newUuid(),
-        'bill_id': billId,
-        'payment_method': (p['payment_method'] ?? p['method'] ?? 'CASH').toString().toUpperCase(),
-        'amount': (p['amount'] as num?)?.toDouble() ?? 0.0,
-        'status': 'COMPLETED',
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-      }).toList();
-
-      await OfflineSyncService().enqueue('RECORD_PAYMENT', {
-        'bill_id': billId,
-        'payments': paymentRows,
-        'bill_updates': {
-          'paid_amount': totalPaid,
-          'status': 'PAID',
-          'payment_status': 'PAID',
-          'payment_method': payMethod,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        'order_id': orderId,
-        'order_notes': splitTag,
-      });
-    }
-
-    if (orderId != null) {
-      _activeOrders.removeWhere((o) => o.id == orderId);
-      LocalStorageService().deleteOrder(orderId);
-      if (_currentActiveOrderId == orderId) {
+      // If POS was drafting this order, clear cart
+      if (_currentActiveOrderId == order.id) {
         _clearCartInternal();
         _currentActiveOrderId = null;
         _currentActiveOrderNumber = null;
         _currentActiveSessionId = null;
         _selectedTable = null;
       }
-    }
 
-    loadTables();
-    loadActiveOrders();
-    loadRecentBills();
+      // 3. Create or update cancelled bill so bill numbers are never skipped in Daily Sales
+      final foundBill = _recentBills.where((b) => b.orderId == order.id).firstOrNull ??
+          _cloudBills.where((b) => b.orderId == order.id).firstOrNull ??
+          LocalStorageService().getBills().where((b) => b.orderId == order.id).firstOrNull;
 
-    _paymentEventCount++;
-    notifyListeners();
+      final billId = foundBill?.id ?? UuidUtil.newUuid();
+      final bNum = (foundBill?.billNumber != null && foundBill!.billNumber.isNotEmpty)
+          ? foundBill.billNumber
+          : (order.orderNumber.trim().isNotEmpty
+              ? Bill.formatBillNumber(order.orderNumber, order.createdAt)
+              : await OfflineSyncService().generateOfflineBillNumber(
+                  knownBills: _recentBills,
+                  knownOrders: _activeOrders,
+                ));
 
-    return true;
-    } catch (e) {
-      _errorMessage = 'Payment recording failed: $e';
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
+      final cutoff = computeBusinessDayCutoff(order.createdAt);
+      final bizDateStr =
+          '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
 
-  // --------------------------------------------------------------------------
-  // Void & Refund Request / Approval Workflows
-  // --------------------------------------------------------------------------
-  Future<bool> requestVoidRefund({
-    required String billId,
-    required String requestType,
-    required String reason,
-  }) async {
-    if (reason.trim().isEmpty) {
-      _errorMessage = 'Please provide a reason for the request.';
-      notifyListeners();
-      return false;
-    }
+      final cancelledBill = Bill(
+        id: billId,
+        billNumber: bNum,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        orderType: order.orderType.displayName,
+        subtotal: order.subtotal,
+        discount: order.discount,
+        tax: order.tax,
+        parcelCharge: order.orderType == OrderType.parcel ? order.parcelCharge : 0.0,
+        totalAmount: order.totalAmount,
+        paidAmount: 0.0,
+        cashAmount: 0.0,
+        upiAmount: 0.0,
+        businessDate: bizDateStr,
+        currentVersion: foundBill?.currentVersion ?? 1,
+        status: 'CANCELLED',
+        paymentMethod: 'CANCELLED',
+        paymentStatus: 'CANCELLED',
+        tableDisplay: order.tableDisplay,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        deliveryAddress: order.deliveryAddress,
+        deliveryNotes: order.deliveryNotes,
+        createdAt: foundBill?.createdAt ?? order.createdAt,
+        printedAt: foundBill?.printedAt ?? order.createdAt,
+        items: (foundBill != null && foundBill.items.isNotEmpty)
+            ? foundBill.items
+            : order.items
+                .map((i) => BillItem(
+                      id: UuidUtil.newUuid(),
+                      billId: billId,
+                      shopId: i.shopId,
+                      shopName: i.shopName,
+                      productId: i.productId,
+                      productName: i.productName,
+                      quantity: i.quantity,
+                      unitPrice: i.unitPrice,
+                      subtotal: i.subtotal,
+                    ))
+                .toList(),
+      );
 
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
+      _recentBills.removeWhere((b) => b.orderId == order.id || b.id == billId);
+      _recentBills.insert(0, cancelledBill);
 
-    try {
-      try {
-        await _supabase.rpc('request_void_or_refund', params: {
-          'p_bill_id': billId,
-          'p_request_type': requestType,
-          'p_reason': reason.trim(),
-        });
-      } catch (_) {
-        final newStatus = requestType == 'VOID' ? 'VOID_PENDING' : 'REFUND_PENDING';
-        await _supabase.from('bills').update({
-          'status': newStatus,
-        }).eq('id', billId);
+      _cloudBills.removeWhere((b) => b.orderId == order.id || b.id == billId);
+      _cloudBills.insert(0, cancelledBill);
 
-        await _supabase.from('void_refund_requests').insert({
-          'bill_id': billId,
-          'request_type': requestType,
-          'reason': reason.trim(),
-          'status': 'PENDING',
+      await LocalStorageService().upsertBill(cancelledBill);
+
+      syncTableOccupancyFromActiveOrders();
+      LocalStorageService().saveTables(_tables);
+
+      // 4. Update Supabase
+      if (OfflineSyncService().isOnline && hasSupabaseClient) {
+        try {
+          await _supabase.from('orders').update({
+            'status': 'CANCELLED',
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }).eq('id', order.id).timeout(const Duration(seconds: 4));
+
+          if (targetTable != null) {
+            await _supabase.from('dining_tables').update({
+              'status': 'AVAILABLE',
+            }).eq('id', targetTable.id).timeout(const Duration(seconds: 4));
+          } else if (order.tableDisplay != null && order.tableDisplay!.isNotEmpty) {
+            await _supabase.from('dining_tables').update({
+              'status': 'AVAILABLE',
+            }).ilike('table_name', order.tableDisplay!).timeout(const Duration(seconds: 4));
+          }
+
+          await _syncBillToRemote(cancelledBill);
+        } catch (e) {
+          debugPrint('[PosProvider] cancelOrder remote error: $e');
+          OfflineSyncService().enqueue('CANCEL_ORDER', {
+            'order_id': order.id,
+            'table_id': targetTable?.id,
+            'bill': cancelledBill.toJson(),
+          });
+        }
+      } else {
+        OfflineSyncService().enqueue('CANCEL_ORDER', {
+          'order_id': order.id,
+          'table_id': targetTable?.id,
+          'bill': cancelledBill.toJson(),
         });
       }
 
-      await Future.wait([
-        loadRecentBills(),
-        loadPendingApprovals(),
-      ]);
-
-      return true;
-    } catch (e) {
-      _errorMessage = 'Request failed: $e';
-      return false;
-    } finally {
       _isLoading = false;
       notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('[PosProvider] cancelOrder error: $e');
+      _errorMessage = 'Failed to cancel order: $e';
+      _isLoading = false;
+      notifyListeners();
+      return false;
     }
   }
 
-  Future<bool> approveVoidRefund({
-    required String requestId,
-    required bool approve,
-    String? notes,
-  }) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
+  /// Closes an order in Active Orders: explicitly pushes to Supabase, frees table, and moves bill to Payments
+  Future<bool> closeOrder(OrderModel order) async {
+    if (_closingOrderIds.contains(order.id)) return false;
+    _closingOrderIds.add(order.id);
     try {
-      try {
-        await _supabase.rpc('approve_void_or_refund', params: {
-          'p_request_id': requestId,
-          'p_approve': approve,
-          'p_notes': notes,
-        });
-      } catch (_) {
-        final req = await _supabase
-            .from('void_refund_requests')
-            .select('*')
-            .eq('id', requestId)
-            .single();
-        final billId = req['bill_id'] as String;
-        final reqType = req['request_type'] as String;
+      final now = DateTime.now();
+      final nowUtcStr = now.toUtc().toIso8601String();
 
-        if (approve) {
-          final newStatus = reqType == 'VOID' ? 'CANCELLED' : 'REFUNDED';
-          await _supabase.from('bills').update({
-            'status': newStatus,
-            'payment_status': newStatus,
-          }).eq('id', billId);
+      // Find the dining table associated with this order (if Dine In)
+      DiningTable? targetTable;
+      if (order.orderType == OrderType.dineIn) {
+        targetTable = _tables.where((t) {
+          if (order.tableDisplay != null && order.tableDisplay!.isNotEmpty) {
+            final oTbl = order.tableDisplay!.trim().toLowerCase();
+            final tName = t.tableName.trim().toLowerCase();
+            if (oTbl == tName || oTbl.contains(tName)) return true;
+          }
+          return t.activeOrderId == order.id;
+        }).firstOrNull;
+      }
 
-          await _supabase.from('void_refund_requests').update({
-            'status': 'APPROVED',
-            'approved_at': DateTime.now().toUtc().toIso8601String(),
-            'notes': notes,
-          }).eq('id', requestId);
+      // Ensure Bill exists with format DDMM-001
+      Bill finalBill;
+      final foundBill = _recentBills.where((b) => b.orderId == order.id).firstOrNull ??
+          LocalStorageService().getBills().where((b) => b.orderId == order.id).firstOrNull;
+
+      if (foundBill != null) {
+        finalBill = foundBill;
+      } else {
+        String bNum;
+        if (order.orderNumber.trim().isNotEmpty) {
+          bNum = Bill.formatBillNumber(order.orderNumber, order.createdAt);
         } else {
-          final revertStatus = reqType == 'VOID' ? 'PRINTED' : 'PAID';
-          await _supabase.from('bills').update({
-            'status': revertStatus,
-          }).eq('id', billId);
+          bNum = await OfflineSyncService().generateOfflineBillNumber(
+            knownBills: _recentBills,
+            knownOrders: _activeOrders,
+          );
+        }
+        final billId = UuidUtil.newUuid();
+        final effectiveParcelCharge = order.orderType == OrderType.parcel ? order.parcelCharge : 0.0;
 
-          await _supabase.from('void_refund_requests').update({
-            'status': 'REJECTED',
-            'approved_at': DateTime.now().toUtc().toIso8601String(),
-            'notes': notes,
-          }).eq('id', requestId);
+        // Safety Net: Guard against empty items if order had a non-zero total
+        var effectiveItems = order.items;
+        if (effectiveItems.isEmpty && order.totalAmount > 0) {
+          final localMatch = _activeOrders.where((a) => a.id == order.id && a.items.isNotEmpty).firstOrNull ??
+              LocalStorageService().getOrders().where((o) => o.id == order.id && o.items.isNotEmpty).firstOrNull;
+          if (localMatch != null && localMatch.items.isNotEmpty) {
+            effectiveItems = localMatch.items;
+          } else if (hasSupabaseClient && OfflineSyncService().isOnline) {
+            try {
+              final itmsResp = await _supabase
+                  .from('order_items')
+                  .select('*')
+                  .eq('order_id', order.id)
+                  .timeout(const Duration(seconds: 3));
+              if (itmsResp.isNotEmpty) {
+                effectiveItems = (itmsResp as List)
+                    .map((it) => OrderItem.fromJson(Map<String, dynamic>.from(it)))
+                    .toList();
+              }
+            } catch (_) {}
+          }
+        }
+
+        finalBill = Bill(
+          id: billId,
+          billNumber: bNum,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          orderType: order.orderType.displayName,
+          subtotal: order.subtotal,
+          discount: order.discount,
+          tax: order.tax,
+          parcelCharge: effectiveParcelCharge,
+          totalAmount: order.totalAmount,
+          paidAmount: 0.0,
+          currentVersion: 1,
+          status: 'PRINTED',
+          paymentMethod: 'PENDING',
+          paymentStatus: 'UNPAID',
+          tableDisplay: order.tableDisplay,
+          customerName: order.customerName,
+          customerPhone: order.customerPhone,
+          deliveryAddress: order.deliveryAddress,
+          deliveryNotes: order.deliveryNotes,
+          createdAt: now,
+          items: effectiveItems
+              .map((i) => BillItem(
+                    id: UuidUtil.newUuid(),
+                    billId: billId,
+                    shopId: i.shopId,
+                    shopName: i.shopName,
+                    productId: i.productId,
+                    productName: i.productName,
+                    quantity: i.quantity,
+                    unitPrice: i.unitPrice,
+                    subtotal: i.subtotal,
+                  ))
+              .toList(),
+        );
+      }
+
+      // 1. Immediately update local in-memory & disk cache (Instant 0ms latency)
+      _activeOrders.removeWhere((o) => o.id == order.id);
+      final closedOrder = order.copyWith(status: 'COMPLETED', completedAt: now);
+      LocalStorageService().markOrderTerminal(order.id);
+      await LocalStorageService().removeOrder(order.id);
+
+      // If POS terminal was drafting or viewing this closed order, reset active order reference & cart
+      final isMatchingOrderNum = _currentActiveOrderNumber != null && (
+        _currentActiveOrderNumber == order.orderNumber ||
+        _currentActiveOrderNumber == order.displayOrderNumber ||
+        _currentActiveOrderNumber!.endsWith(order.displayOrderNumber) ||
+        order.orderNumber.endsWith(_currentActiveOrderNumber!)
+      );
+      if (_currentActiveOrderId == order.id || isMatchingOrderNum) {
+        _clearCartInternal();
+        _currentActiveOrderId = null;
+        _currentActiveOrderNumber = null;
+        _currentActiveSessionId = null;
+        _selectedTable = null;
+      }
+
+      _recentBills.removeWhere((b) => b.orderId == order.id || b.id == finalBill.id);
+      _recentBills.insert(0, finalBill);
+      _cloudBills.removeWhere((b) => b.orderId == order.id || b.id == finalBill.id);
+      _cloudBills.insert(0, finalBill);
+      await LocalStorageService().upsertBill(finalBill);
+
+      // Immediately free table in memory
+      if (targetTable != null) {
+        final tIdx = _tables.indexWhere((t) => t.id == targetTable!.id);
+        if (tIdx >= 0) {
+          _tables[tIdx] = _tables[tIdx].copyWith(
+            status: 'AVAILABLE',
+            activeOrderId: null,
+            activeSessionId: null,
+          );
+        }
+      }
+      syncTableOccupancyFromActiveOrders();
+
+      // 2. Cloud Updates:
+      // Always mark the order as COMPLETED and push the generated Bill to Supabase
+      // so other terminals, Payments, and Daily Sales see it immediately!
+      bool orderUpdateSucceeded = false;
+      bool billSyncSucceeded = false;
+
+      if (OfflineSyncService().isOnline && hasSupabaseClient) {
+        try {
+          await _supabase.from('orders').update({
+            'status': 'COMPLETED',
+            'completed_at': nowUtcStr,
+          }).eq('id', order.id).timeout(const Duration(seconds: 4));
+          orderUpdateSucceeded = true;
+        } catch (_) {}
+
+        try {
+          await _syncBillToRemote(finalBill);
+          billSyncSucceeded = true;
+        } catch (_) {}
+      }
+
+      if (!orderUpdateSucceeded || !billSyncSucceeded) {
+        await OfflineSyncService().enqueue('CLOSE_ORDER', {
+          'order_id': order.id,
+          'status': 'COMPLETED',
+          'bill': finalBill.toJson(),
+        });
+      }
+
+      // Delivery orders must sync full order so Delivery Boy app receives customer address & items
+      if (order.orderType == OrderType.delivery) {
+        if (OfflineSyncService().isOnline && hasSupabaseClient) {
+          try {
+            await _syncOrderToRemote(closedOrder);
+          } catch (_) {}
+        }
+      } else {
+        // For Dine-In / Walk-In / Parcel:
+        // Free table in Supabase so other terminals see it available immediately
+        if (OfflineSyncService().isOnline && hasSupabaseClient) {
+          try {
+            if (targetTable != null) {
+              await _supabase.from('dining_tables').update({
+                'status': 'AVAILABLE',
+              }).eq('id', targetTable.id).timeout(const Duration(seconds: 3));
+            } else if (order.tableDisplay != null && order.tableDisplay!.isNotEmpty) {
+              await _supabase.from('dining_tables').update({
+                'status': 'AVAILABLE',
+              }).ilike('table_name', order.tableDisplay!).timeout(const Duration(seconds: 3));
+            }
+          } catch (_) {}
         }
       }
 
-      await Future.wait([
-        loadTables(),
-        loadActiveOrders(),
-        loadRecentBills(),
-        loadPendingApprovals(),
-      ]);
-
+      await LocalStorageService().saveTables(_tables);
+      _isLoading = false;
+      _errorMessage = null;
+      notifyListeners();
       return true;
     } catch (e) {
-      _errorMessage = 'Approval failed: $e';
+      debugPrint('[PosProvider] closeOrder error: $e');
       return false;
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      _closingOrderIds.remove(order.id);
     }
   }
 
-  // Legacy compatibility helper
-  Future<Bill?> completeBill(String paymentMethod) async {
-    final bill = await printBill();
-    if (bill != null) {
-      await recordPayment(
-        billId: bill.id,
-        payments: [
-          {'method': paymentMethod, 'amount': bill.totalAmount},
-        ],
-      );
-    }
-    return bill;
-  }
-
-  // --------------------------------------------------------------------------
-  // Table Merging (Atomic RPC)
-  // --------------------------------------------------------------------------
-  Future<bool> mergeTables(DiningTable primaryTable, List<DiningTable> secondaryTables) async {
+  Future<void> _syncBillToRemote(Bill bill) async {
     try {
-      _isLoading = true;
-      notifyListeners();
+      if (!OfflineSyncService().isOnline || !hasSupabaseClient) return;
+      final cutoff = computeBusinessDayCutoff(bill.createdAt);
+      final bizDateStr = '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
 
-      final idsToMerge = secondaryTables.map((t) => t.id).toList();
+      double cashAmt = bill.cashAmount;
+      double upiAmt = bill.upiAmount;
+      if (cashAmt == 0.0 && upiAmt == 0.0 && bill.paidAmount > 0) {
+        final pm = bill.paymentMethod.toUpperCase();
+        if (pm == 'SPLIT') {
+          cashAmt = bill.splitCashAmount;
+          upiAmt = bill.splitGPayAmount;
+        } else if (pm == 'UPI' || pm == 'GPAY' || pm == 'CARD') {
+          upiAmt = bill.paidAmount;
+        } else {
+          cashAmt = bill.paidAmount;
+        }
+      }
 
-      await _supabase.rpc('merge_tables', params: {
-        'p_primary_table_id': primaryTable.id,
-        'p_table_ids_to_merge': idsToMerge,
-      });
+      await _supabase.from('bills').upsert({
+        'id': bill.id,
+        'bill_number': bill.billNumber,
+        'order_id': bill.orderId.isNotEmpty ? bill.orderId : null,
+        'business_date': bizDateStr,
+        'subtotal': bill.subtotal,
+        'discount': bill.discount,
+        'tax': bill.tax,
+        'total_amount': bill.totalAmount,
+        'paid_amount': bill.paidAmount,
+        'cash_amount': cashAmt,
+        'upi_amount': upiAmt,
+        'status': bill.status,
+        'payment_status': bill.paymentStatus,
+        'payment_method': bill.paymentMethod == 'GPAY' ? 'UPI' : bill.paymentMethod,
+        'created_at': bill.createdAt.toUtc().toIso8601String(),
+        'printed_at': (bill.printedAt ?? bill.createdAt).toUtc().toIso8601String(),
+      }, onConflict: 'id').timeout(const Duration(seconds: 4));
 
-      await Future.wait([
-        loadTables(),
-        loadActiveOrders(),
-      ]);
+      if (bill.items.isNotEmpty) {
+        // Clean up any previously inserted items for this bill before re-inserting, to prevent duplicate items
+        try {
+          await _supabase.from('bill_items').delete().eq('bill_id', bill.id).timeout(const Duration(seconds: 4));
+        } catch (_) {}
 
-      // Reopen primary table's session using fresh state from _tables
-      final updatedPrimary = _tables.firstWhere(
-        (t) => t.id == primaryTable.id,
-        orElse: () => primaryTable,
-      );
-      await selectTable(updatedPrimary);
-      return true;
+        final bItemsData = bill.items.map((i) {
+          final pid = (i.productId != null &&
+                  i.productId!.trim().isNotEmpty &&
+                  !i.productId!.startsWith('CUSTOM'))
+              ? i.productId!.trim()
+              : null;
+          final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10)
+              ? i.shopId.trim()
+              : '11111111-1111-1111-1111-111111111101';
+          return {
+            'id': i.id,
+            'bill_id': bill.id,
+            'shop_id': sid,
+            'product_id': pid,
+            'product_name': i.productName,
+            'quantity': i.quantity,
+            'unit_price': i.unitPrice,
+            'subtotal': i.subtotal,
+          };
+        }).toList();
+        await _supabase.from('bill_items').upsert(bItemsData, onConflict: 'id').timeout(const Duration(seconds: 4));
+      }
+
+      if (bill.isPaid && bill.remainingAmount <= 0) {
+        LocalStorageService().deleteBill(bill.id);
+        if (bill.orderId.isNotEmpty) {
+          LocalStorageService().deleteBill(bill.orderId);
+        }
+      } else {
+        // Ensure unsettled bills are always preserved in local storage
+        LocalStorageService().upsertBill(bill);
+      }
     } catch (e) {
-      _errorMessage = 'Merge failed: $e';
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
+      debugPrint('[PosProvider] _syncBillToRemote error: $e');
     }
   }
 
-  // --------------------------------------------------------------------------
-  // Table Unmerging (Atomic RPC)
-  // --------------------------------------------------------------------------
-  Future<bool> unmergeTable(DiningTable table) async {
+  Future<void> _syncOrderToRemote(OrderModel order) async {
     try {
-      _isLoading = true;
-      notifyListeners();
+      // Phase 2: Check current local state at send time (not the stale snapshot when scheduled)
+      // If the order has already been closed/completed or cancelled locally, do NOT push OPEN status!
+      final isLocallyTerminal = LocalStorageService().closedOrCancelledOrderIds.contains(order.id) ||
+          _recentBills.any((b) => b.orderId == order.id);
 
-      await _supabase.rpc('unmerge_table', params: {
-        'p_table_id': table.id,
-      });
+      final latestLocalOrder = _activeOrders.where((o) => o.id == order.id).firstOrNull ??
+          LocalStorageService().getOrders().where((o) => o.id == order.id).firstOrNull;
 
-      await Future.wait([
-        loadTables(),
-        loadActiveOrders(),
-      ]);
+      String effectiveStatus = order.status;
+      if (isLocallyTerminal) {
+        effectiveStatus = (latestLocalOrder?.status == 'CANCELLED') ? 'CANCELLED' : 'COMPLETED';
+      } else if (latestLocalOrder != null) {
+        effectiveStatus = latestLocalOrder.status;
+      }
 
-      return true;
+      if (!OfflineSyncService().isOnline || !hasSupabaseClient) {
+        _enqueueOrderSync(order.copyWith(status: effectiveStatus));
+        return;
+      }
+
+      String? effectiveNotes = order.deliveryNotes;
+      // Strip any legacy [TABLE:xxx] or [PARCEL:xxx] tags from delivery_notes — delivery_notes is only for real delivery notes
+      if (effectiveNotes != null) {
+        effectiveNotes = effectiveNotes
+            .replaceAll(RegExp(r'\[TABLE:[^\]]+\]', caseSensitive: false), '')
+            .replaceAll(RegExp(r'\[PARCEL(?::[0-9.]*)?\]', caseSensitive: false), '')
+            .trim();
+        if (effectiveNotes.isEmpty) effectiveNotes = null;
+      }
+
+      final cutoff = computeBusinessDayCutoff(order.createdAt);
+      final bizDateStr =
+          '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+
+      final orderData = {
+        'id': order.id,
+        'order_number': order.orderNumber,
+        'order_type': order.orderType.dbValue,
+        'status': effectiveStatus,
+        'business_date': bizDateStr,
+        'table_display': order.tableDisplay,
+        'customer_name': order.customerName,
+        'customer_phone': order.customerPhone,
+        'delivery_address': order.deliveryAddress,
+        'delivery_notes': effectiveNotes,
+        'subtotal': order.subtotal,
+        'discount': order.discount,
+        'tax': order.tax,
+        'total_amount': order.totalAmount,
+        'created_at': order.createdAt.toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      };
+
+      final itemsToInsert = order.items
+          .map((item) {
+            final pid = (item.productId != null &&
+                    item.productId!.trim().isNotEmpty &&
+                    !item.productId!.startsWith('CUSTOM'))
+                ? item.productId!.trim()
+                : null;
+            final sid = (item.shopId.trim().isNotEmpty && item.shopId.length > 10)
+                ? item.shopId.trim()
+                : '11111111-1111-1111-1111-111111111101';
+            return {
+              'id': UuidUtil.newUuid(),
+              'order_id': order.id,
+              'shop_id': sid,
+              'product_id': pid,
+              'product_name': item.productName,
+              'quantity': item.quantity,
+              'unit_price': item.unitPrice,
+              'subtotal': item.subtotal,
+              'notes': item.notes,
+            };
+          })
+          .toList();
+
+      // Phase 1 Atomic RPC: Save order header and all items in ONE database transaction
+      await _supabase.rpc('save_order_transaction', params: {
+        'p_order': orderData,
+        'p_items': itemsToInsert,
+      }).timeout(const Duration(seconds: 10));
+
+      // If Dine In: explicitly update dining_tables to OCCUPIED in Supabase
+      if (order.orderType == OrderType.dineIn && order.tableDisplay != null && order.tableDisplay!.isNotEmpty) {
+        try {
+          await _supabase
+              .from('dining_tables')
+              .update({'status': 'OCCUPIED'})
+              .ilike('table_name', order.tableDisplay!)
+              .timeout(const Duration(seconds: 3));
+        } catch (_) {}
+      }
     } catch (e) {
-      _errorMessage = 'Unmerge failed: $e';
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
+      debugPrint('[PosProvider] Background sync order error: $e, enqueuing offline.');
+      _enqueueOrderSync(order);
     }
   }
 
-  // --------------------------------------------------------------------------
-  // Table Transfer (Atomic RPC)
-  // --------------------------------------------------------------------------
-  Future<bool> transferTable(DiningTable fromTable, DiningTable toTable) async {
-    try {
-      _isLoading = true;
-      notifyListeners();
+  void _enqueueOrderSync(OrderModel order) {
+    final cutoff = computeBusinessDayCutoff(order.createdAt);
+    final bizDateStr =
+        '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+    final nowIso = DateTime.now().toUtc().toIso8601String();
 
-      await _supabase.rpc('transfer_table', params: {
-        'p_from_table_id': fromTable.id,
-        'p_to_table_id': toTable.id,
-      });
+    final orderData = {
+      'id': order.id,
+      'order_number': order.orderNumber,
+      'order_type': order.orderType.dbValue,
+      'status': order.status,
+      'business_date': bizDateStr,
+      'table_display': order.tableDisplay,
+      'customer_name': order.customerName,
+      'customer_phone': order.customerPhone,
+      'delivery_address': order.deliveryAddress,
+      'delivery_notes': order.deliveryNotes,
+      'subtotal': order.subtotal,
+      'discount': order.discount,
+      'tax': order.tax,
+      'total_amount': order.totalAmount,
+      'created_at': order.createdAt.toUtc().toIso8601String(),
+      'updated_at': nowIso,
+    };
 
-      await Future.wait([
-        loadTables(),
-        loadActiveOrders(),
-      ]);
+    final itemsToInsert = order.items
+        .map((item) {
+          final pid = (item.productId != null &&
+                  item.productId!.trim().isNotEmpty &&
+                  !item.productId!.startsWith('CUSTOM'))
+              ? item.productId!.trim()
+              : null;
+          final sid = (item.shopId.trim().isNotEmpty && item.shopId.length > 10)
+              ? item.shopId.trim()
+              : '11111111-1111-1111-1111-111111111101';
+          return {
+            'id': UuidUtil.newUuid(),
+            'order_id': order.id,
+            'shop_id': sid,
+            'product_id': pid,
+            'product_name': item.productName,
+            'quantity': item.quantity,
+            'unit_price': item.unitPrice,
+            'subtotal': item.subtotal,
+            'notes': item.notes,
+          };
+        })
+        .toList();
 
-      _selectedTable = toTable;
-      return true;
-    } catch (e) {
-      _errorMessage = 'Transfer failed: $e';
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // KOT & Receipt Printing
-  // --------------------------------------------------------------------------
-  Future<void> printKot() async {
-    if (_cart.isEmpty) return;
-    await ReceiptPrinter.printKot(
-      orderNumber: _currentActiveOrderNumber ?? 'NEW',
-      orderType: _orderType.displayName,
-      tableDisplay: _selectedTable?.tableName,
-      customerName: customerNameController.text.trim().isNotEmpty
-          ? customerNameController.text.trim()
-          : null,
-      items: _cart,
-    );
-  }
-
-  Future<void> printBillReceipt(Bill bill) async {
-    await ReceiptPrinter.printBill(bill);
+    OfflineSyncService().enqueue('SAVE_ORDER', {
+      'order': orderData,
+      'items': itemsToInsert,
+    });
   }
 }

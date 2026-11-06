@@ -32,6 +32,20 @@ class DiningTable {
   bool get isMerged => status == 'MERGED';
   bool get isReserved => status == 'RESERVED';
 
+  String get displayOrderNumber {
+    if (activeOrderNumber == null || activeOrderNumber!.isEmpty) return '';
+    final trimmed = activeOrderNumber!.trim();
+    if (RegExp(r'^\d+$').hasMatch(trimmed)) {
+      return trimmed.padLeft(3, '0');
+    }
+    final match = RegExp(r'-(\d+)$').firstMatch(trimmed);
+    if (match != null) {
+      final n = int.tryParse(match.group(1)!);
+      if (n != null) return n.toString().padLeft(3, '0');
+    }
+    return trimmed;
+  }
+
   factory DiningTable.fromJson(Map<String, dynamic> json) {
     return DiningTable(
       id: json['id'] as String,

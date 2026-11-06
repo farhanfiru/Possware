@@ -416,30 +416,49 @@ class _PaymentDialogState extends State<PaymentDialog> {
 
               // Total Payable Box
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 decoration: BoxDecoration(
-                  color: AppTheme.primaryLight,
+                  color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.primaryBorder, width: 1),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x180F172A),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'AMOUNT DUE',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                        color: AppTheme.primary,
-                        letterSpacing: 0.5,
-                      ),
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'AMOUNT DUE',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 11,
+                            color: Color(0xFF94A3B8),
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                        Text(
+                          'To be collected',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
                     ),
                     Text(
                       Formatters.currency(remaining),
                       style: const TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 22,
-                        color: AppTheme.primary,
+                        letterSpacing: -0.5,
+                        color: Colors.white,
                       ),
                     ),
                   ],
@@ -989,27 +1008,36 @@ class _PaymentDialogState extends State<PaymentDialog> {
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryLight : AppTheme.surfaceLight,
+            color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isSelected ? AppTheme.primary : AppTheme.surfaceBorder,
-              width: isSelected ? 1.5 : 0.9,
+              color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+              width: 1,
             ),
+            boxShadow: isSelected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x180F172A),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
           child: Column(
             children: [
               Icon(
                 icon,
                 size: 20,
-                color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                color: isSelected ? Colors.white : const Color(0xFF64748B),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 5),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: isSelected ? AppTheme.primary : AppTheme.textPrimary,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? Colors.white : const Color(0xFF475569),
                 ),
               ),
             ],
@@ -1077,10 +1105,13 @@ class _PaymentDialogState extends State<PaymentDialog> {
     setState(() => _isProcessing = false);
 
     if (ok) {
+      messenger.clearSnackBars();
       messenger.showSnackBar(
         SnackBar(
           content: Text('Payment recorded for Bill #${widget.bill.displayBillNumber}! Bill is now finalized.'),
           backgroundColor: AppTheme.primary,
+          duration: const Duration(milliseconds: 2000),
+          showCloseIcon: true,
         ),
       );
       navigator.pop(true);

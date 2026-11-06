@@ -16,200 +16,140 @@ class CategorySelectorBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final categories = pos.currentShopCategories;
 
-    if (isMobile) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Search Input: Capsule styling
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: SizedBox(
-              height: 44,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x06000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: 'Search dishes, drinks, or items...',
-                    hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppTheme.textSecondary),
-                    suffixIcon: pos.productSearchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 16),
-                            onPressed: () => pos.setSearchQuery(''),
-                          )
-                        : null,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    filled: true,
-                    fillColor: Colors.transparent,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x0E000000), width: 0.8),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x0E000000), width: 0.8),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: AppTheme.primary, width: 1.4),
-                    ),
-                  ),
-                  style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
-                  onChanged: pos.setSearchQuery,
-                ),
-              ),
-            ),
-          ),
+    // Resolve active shop theme color to accent categories
+    final shopIndex = pos.shops.indexWhere((s) => s.id == pos.selectedShop?.id);
+    final shopColor = AppTheme.getShopColor(shopIndex >= 0 ? shopIndex : 0);
 
-          // Horizontal Category Chips
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              itemCount: categories.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final cat = categories[index];
-                final isSelected = pos.selectedCategory == cat;
-                return _buildChip(cat, isSelected);
-              },
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Tablet & Desktop Layout
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 14, vertical: 4),
       child: Row(
         children: [
-          // Categories
+          // Search Input Field
           Expanded(
-            child: SizedBox(
-              height: 42,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                itemCount: categories.length,
-                separatorBuilder: (context, index) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final cat = categories[index];
-                  final isSelected = pos.selectedCategory == cat;
-                  return _buildChip(cat, isSelected);
-                },
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          // Search Field
-          SizedBox(
-            width: 270,
-            height: 42,
+            flex: isMobile ? 4 : 3,
             child: Container(
+              height: 38,
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFCBD5E1), width: 1.0),
                 boxShadow: const [
                   BoxShadow(
-                    color: Color(0x06000000),
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
+                    color: Color(0x060F172A),
+                    blurRadius: 4,
+                    offset: Offset(0, 1),
                   ),
                 ],
               ),
               child: TextField(
                 decoration: InputDecoration(
-                  hintText: 'Search items...',
-                  hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 19, color: AppTheme.textSecondary),
+                  hintText: 'Search dishes...',
+                  hintStyle: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18, color: AppTheme.textSecondary),
                   suffixIcon: pos.productSearchQuery.isNotEmpty
                       ? IconButton(
-                          icon: const Icon(Icons.clear_rounded, size: 16),
+                          icon: const Icon(Icons.clear_rounded, size: 14),
+                          padding: EdgeInsets.zero,
                           onPressed: () => pos.setSearchQuery(''),
                         )
                       : null,
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  filled: true,
-                  fillColor: Colors.transparent,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: const BorderSide(color: Color(0x0E000000), width: 0.8),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: const BorderSide(color: Color(0x0E000000), width: 0.8),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: const BorderSide(color: AppTheme.primary, width: 1.4),
-                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                 ),
-                style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+                style: const TextStyle(fontSize: 12.5, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                 onChanged: pos.setSearchQuery,
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildChip(String cat, bool isSelected) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: () => pos.selectCategory(cat),
-        borderRadius: BorderRadius.circular(22),
-        splashColor: AppTheme.primaryLight,
-        highlightColor: Colors.transparent,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7.5),
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primary : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(
-              color: isSelected ? AppTheme.primary : Colors.transparent,
-              width: 1,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: AppTheme.primary.withAlpha(50),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+          const SizedBox(width: 8),
+
+          // Categories Scrollable List (Prominent popping pill tabs)
+          Expanded(
+            flex: isMobile ? 6 : 7,
+            child: SizedBox(
+              height: 38,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: categories.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (context, index) {
+                  final cat = categories[index];
+                  final isSelected = pos.selectedCategory == cat;
+
+                  return Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => pos.selectCategory(cat),
+                      borderRadius: BorderRadius.circular(10),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isSelected ? 15 : 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected ? const Color(0xFF0F172A) : Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFCBD5E1),
+                            width: isSelected ? 1.4 : 1.0,
+                          ),
+                          boxShadow: isSelected
+                              ? const [
+                                  BoxShadow(
+                                    color: Color(0x240F172A),
+                                    blurRadius: 6,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ]
+                              : const [
+                                  BoxShadow(
+                                    color: Color(0x050F172A),
+                                    blurRadius: 3,
+                                    offset: Offset(0, 1),
+                                  ),
+                                ],
+                        ),
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isSelected) ...[
+                              Container(
+                                width: 6,
+                                height: 6,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: shopColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ],
+                            Text(
+                              cat,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
+                                color: isSelected ? Colors.white : const Color(0xFF475569),
+                                letterSpacing: -0.1,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ]
-                : null,
-          ),
-          child: Center(
-            child: Text(
-              cat,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                letterSpacing: -0.1,
-                color: isSelected ? Colors.white : AppTheme.textPrimary,
+                  );
+                },
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

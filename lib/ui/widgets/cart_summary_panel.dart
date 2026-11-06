@@ -6,7 +6,6 @@ import '../../data/models/order.dart';
 import '../../providers/pos_provider.dart';
 import 'bill_receipt_dialog.dart';
 import 'order_type_selector.dart';
-import 'table_merge_dialog.dart';
 
 class CartSummaryPanel extends StatelessWidget {
   final PosProvider pos;
@@ -33,10 +32,10 @@ class CartSummaryPanel extends StatelessWidget {
         children: [
           // Cart Header
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: const BoxDecoration(
               color: AppTheme.surface,
-              border: Border(bottom: BorderSide(color: AppTheme.surfaceBorder, width: 0.9)),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 0.8)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -44,12 +43,12 @@ class CartSummaryPanel extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
+                        color: const Color(0xFFF1F5F9),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.receipt_long_rounded, color: AppTheme.primary, size: 20),
+                      child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF0F172A), size: 18),
                     ),
                     const SizedBox(width: 10),
                     Column(
@@ -58,8 +57,9 @@ class CartSummaryPanel extends StatelessWidget {
                         Text(
                           _getCartTitle(pos),
                           style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13.5,
+                            letterSpacing: -0.2,
                             color: AppTheme.textPrimary,
                           ),
                         ),
@@ -76,7 +76,7 @@ class CartSummaryPanel extends StatelessWidget {
                   children: [
                     if (pos.cart.isNotEmpty && pos.activeBillForEdit == null)
                       IconButton(
-                        icon: const Icon(Icons.delete_sweep_outlined, color: Colors.redAccent, size: 22),
+                        icon: const Icon(Icons.delete_sweep_outlined, color: Color(0xFF94A3B8), size: 21),
                         tooltip: 'Clear Cart',
                         visualDensity: VisualDensity.compact,
                         onPressed: () async {
@@ -88,7 +88,7 @@ class CartSummaryPanel extends StatelessWidget {
                               actions: [
                                 TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
                                 ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
                                   onPressed: () => Navigator.pop(ctx, true),
                                   child: const Text('Clear'),
                                 ),
@@ -102,7 +102,8 @@ class CartSummaryPanel extends StatelessWidget {
                       ),
                     if (isBottomSheet && onClose != null)
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 22, color: AppTheme.textSecondary),
+                        icon: const Icon(Icons.close_rounded, size: 20, color: Color(0xFF64748B)),
+                        visualDensity: VisualDensity.compact,
                         onPressed: onClose,
                       ),
                   ],
@@ -111,105 +112,117 @@ class CartSummaryPanel extends StatelessWidget {
             ),
           ),
 
-          // Order Type Selector & Dining Table / Delivery Options
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: const BoxDecoration(
-              color: AppTheme.surface,
-              border: Border(bottom: BorderSide(color: AppTheme.surfaceBorder, width: 0.8)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                OrderTypeSelector(pos: pos, isCompact: true),
-                if (pos.orderType == OrderType.dineIn) ...[
-                  _buildCartTableSelector(context, pos),
-                  _buildCustomerQuickDetails(context, pos),
-                ] else if (pos.orderType == OrderType.parcel) ...[
-                  _buildCartParcelSection(context, pos),
-                  _buildCustomerQuickDetails(context, pos),
-                ] else if (pos.orderType == OrderType.walkIn) ...[
-                  _buildCustomerQuickDetails(context, pos),
-                ] else if (pos.orderType == OrderType.delivery) ...[
-                  _buildCartDeliverySection(context, pos),
-                ],
-              ],
-            ),
-          ),
-
-          // Items List (Shop Grouped)
+          // Scrollable Cart Body: Top Options (Table/Customer info) + Cart Items
           Expanded(
-            child: pos.cart.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryLight,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.shopping_cart_outlined, size: 36, color: AppTheme.primary),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No items yet',
-                          style: TextStyle(
-                            color: AppTheme.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Tap + ADD on any dish to begin',
-                          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                        ),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                // Order Type Selector & Dining Table / Delivery Options
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: const BoxDecoration(
+                    color: AppTheme.surface,
+                    border: Border(bottom: BorderSide(color: AppTheme.surfaceBorder, width: 0.8)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      OrderTypeSelector(pos: pos, isCompact: true),
+                      if (pos.orderType == OrderType.dineIn) ...[
+                        _buildCartTableSelector(context, pos),
+                        _buildCustomerQuickDetails(context, pos),
+                      ] else if (pos.orderType == OrderType.parcel) ...[
+                        _buildCartParcelSection(context, pos),
+                        _buildCustomerQuickDetails(context, pos),
+                      ] else if (pos.orderType == OrderType.walkIn) ...[
+                        _buildCustomerQuickDetails(context, pos),
+                      ] else if (pos.orderType == OrderType.delivery) ...[
+                        _buildCartDeliverySection(context, pos),
                       ],
+                    ],
+                  ),
+                ),
+
+                // Items List (Shop Grouped)
+                if (pos.cart.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
+                    child: Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF1F5F9),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.shopping_bag_outlined, size: 32, color: Color(0xFF94A3B8)),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Order is empty',
+                            style: TextStyle(
+                              color: AppTheme.textPrimary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Tap dishes from the menu to add',
+                            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
                     ),
                   )
-                : ListView(
+                else
+                  Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    children: cartByShop.entries.map((group) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Shop Header Badge
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            margin: const EdgeInsets.only(top: 6, bottom: 6),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surfaceLight,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: AppTheme.surfaceBorder, width: 0.8),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.storefront_rounded, size: 13, color: AppTheme.textSecondary),
-                                const SizedBox(width: 5),
-                                Text(
-                                  group.key.toUpperCase(),
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.4,
-                                    color: AppTheme.textSecondary,
+                    child: Column(
+                      children: cartByShop.entries.map((group) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Shop Header Badge
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              margin: const EdgeInsets.only(top: 8, bottom: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.storefront_rounded, size: 12, color: Color(0xFF64748B)),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    group.key.toUpperCase(),
+                                    style: const TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                      color: Color(0xFF475569),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                          // Items for this shop
-                          ...group.value.map((item) {
-                            final itemIndex = pos.cart.indexOf(item);
-                            return _buildCartRow(context, pos, item, itemIndex);
-                          }),
-                        ],
-                      );
-                    }).toList(),
+                            // Items for this shop
+                            ...group.value.map((item) {
+                              final itemIndex = pos.cart.indexOf(item);
+                              return _buildCartRow(context, pos, item, itemIndex);
+                            }),
+                          ],
+                        );
+                      }).toList(),
+                    ),
                   ),
+              ],
+            ),
           ),
 
           // Cart Footer & Summary
@@ -241,20 +254,20 @@ class CartSummaryPanel extends StatelessWidget {
     final isLocked = item.isLocked;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      margin: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isLocked ? AppTheme.primaryBorder : AppTheme.surfaceBorder,
+          color: isLocked ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
           width: 0.8,
         ),
-        boxShadow: [
+        boxShadow: const [
           BoxShadow(
-            color: Colors.black.withAlpha(2),
-            blurRadius: 2,
-            offset: const Offset(0, 1),
+            color: Color(0x05000000),
+            blurRadius: 4,
+            offset: Offset(0, 1),
           ),
         ],
       ),
@@ -273,6 +286,7 @@ class CartSummaryPanel extends StatelessWidget {
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 13,
+                          letterSpacing: -0.2,
                           color: AppTheme.textPrimary,
                         ),
                         maxLines: 1,
@@ -284,21 +298,21 @@ class CartSummaryPanel extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                         decoration: BoxDecoration(
-                          color: AppTheme.primaryLight,
+                          color: const Color(0xFFFEF3C7),
                           borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: AppTheme.primaryBorder, width: 0.7),
+                          border: Border.all(color: const Color(0xFFFDE68A), width: 0.7),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.lock_outline_rounded, size: 10, color: AppTheme.primary),
+                            const Icon(Icons.lock_outline_rounded, size: 9, color: Color(0xFFD97706)),
                             const SizedBox(width: 2),
                             Text(
                               'BILLED (${item.minQuantity})',
                               style: const TextStyle(
-                                fontSize: 9,
+                                fontSize: 8.5,
                                 fontWeight: FontWeight.w800,
-                                color: AppTheme.primary,
+                                color: Color(0xFFB45309),
                               ),
                             ),
                           ],
@@ -315,14 +329,14 @@ class CartSummaryPanel extends StatelessWidget {
                   Formatters.currency(item.subtotal),
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
-                    fontSize: 15,
+                    fontSize: 14.5,
                     color: AppTheme.textPrimary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -330,32 +344,41 @@ class CartSummaryPanel extends StatelessWidget {
                 '${Formatters.currency(item.unitPrice)} each',
                 style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
               ),
-              // Touch-friendly Quantity controls
-              Row(
-                children: [
-                  _buildQtyButton(
-                    icon: Icons.remove,
-                    onTap: canDecrease ? () => pos.updateItemQuantity(index, -1) : null,
-                    isEnabled: canDecrease,
-                    tooltip: canDecrease ? null : 'Billed items cannot be removed',
-                  ),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 32),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '${item.quantity}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: AppTheme.textPrimary,
+              // Tactile Stepper Pill
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
+                ),
+                padding: const EdgeInsets.all(2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildQtyButton(
+                      icon: Icons.remove,
+                      onTap: canDecrease ? () => pos.updateItemQuantity(index, -1) : null,
+                      isEnabled: canDecrease,
+                      tooltip: canDecrease ? null : 'Billed items cannot be removed',
+                    ),
+                    Container(
+                      constraints: const BoxConstraints(minWidth: 28),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${item.quantity}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          color: Color(0xFF0F172A),
+                        ),
                       ),
                     ),
-                  ),
-                  _buildQtyButton(
-                    icon: Icons.add,
-                    onTap: () => pos.updateItemQuantity(index, 1),
-                  ),
-                ],
+                    _buildQtyButton(
+                      icon: Icons.add,
+                      onTap: () => pos.updateItemQuantity(index, 1),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -364,7 +387,7 @@ class CartSummaryPanel extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 'Note: ${item.notes}',
-                style: const TextStyle(fontSize: 10, color: AppTheme.primary, fontStyle: FontStyle.italic),
+                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
               ),
             ),
         ],
@@ -379,26 +402,31 @@ class CartSummaryPanel extends StatelessWidget {
     String? tooltip,
   }) {
     final button = Material(
-      color: isEnabled ? AppTheme.primaryLight : AppTheme.surfaceLight,
-      borderRadius: BorderRadius.circular(8),
+      color: isEnabled ? Colors.white : Colors.transparent,
+      borderRadius: BorderRadius.circular(6),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
-          width: 32,
-          height: 32,
+          width: 26,
+          height: 26,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isEnabled ? AppTheme.primaryBorder : AppTheme.surfaceBorder,
-              width: 0.8,
-            ),
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: isEnabled
+                ? const [
+                    BoxShadow(
+                      color: Color(0x0A000000),
+                      blurRadius: 2,
+                      offset: Offset(0, 1),
+                    ),
+                  ]
+                : null,
           ),
           child: Icon(
             icon,
-            size: 15,
-            color: isEnabled ? AppTheme.primary : AppTheme.textMuted.withAlpha(100),
+            size: 14,
+            color: isEnabled ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
           ),
         ),
       ),
@@ -480,38 +508,48 @@ class CartSummaryPanel extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'TOTAL',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    letterSpacing: 0.5,
-                    color: AppTheme.textPrimary,
-                  ),
+                const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'TOTAL',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        letterSpacing: 0.6,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    Text(
+                      'Inc. taxes & charges',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
                   Formatters.currency(pos.totalAmount),
                   style: const TextStyle(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
                     fontSize: 22,
-                    color: AppTheme.primary,
+                    letterSpacing: -0.5,
+                    color: Color(0xFF0F172A),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // SAVE ORDER: Shown for Dine In, Walkin, and Parcel (when not editing an existing printed bill)
-            if ((pos.orderType == OrderType.dineIn ||
-                 pos.orderType == OrderType.walkIn ||
-                 pos.orderType == OrderType.parcel) &&
-                pos.activeBillForEdit == null) ...[
+            // SAVE ORDER: Shown for all order types (Dine In, Walkin, Parcel, Delivery) when drafting a fresh order
+            if (pos.activeBillForEdit == null) ...[
               SizedBox(
                 width: double.infinity,
                 height: 48,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
+                    backgroundColor: const Color(0xFF0F172A),
                     foregroundColor: Colors.white,
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -561,10 +599,13 @@ class CartSummaryPanel extends StatelessWidget {
 
                           final phone = pos.customerPhoneController.text.trim();
                           if (phone.isNotEmpty && (phone.length != 10 || !RegExp(r'^\d{10}$').hasMatch(phone))) {
+                            messenger.clearSnackBars();
                             messenger.showSnackBar(
                               const SnackBar(
                                 content: Text('Customer Phone must be exactly 10 digits.'),
                                 backgroundColor: Colors.redAccent,
+                                duration: Duration(milliseconds: 2000),
+                                showCloseIcon: true,
                               ),
                             );
                             return;
@@ -584,18 +625,23 @@ class CartSummaryPanel extends StatelessWidget {
                                 nav.maybePop();
                               }
                             }
+                            messenger.clearSnackBars();
                             messenger.showSnackBar(
                               const SnackBar(
                                 content: Text('Order saved successfully! Ready for next order.'),
                                 backgroundColor: AppTheme.primary,
-                                duration: Duration(seconds: 2),
+                                duration: Duration(milliseconds: 2000),
+                                showCloseIcon: true,
                               ),
                             );
                           } else {
+                            messenger.clearSnackBars();
                             messenger.showSnackBar(
                               SnackBar(
                                 content: Text(pos.errorMessage ?? 'Failed to save order.'),
                                 backgroundColor: Colors.red.shade800,
+                                duration: const Duration(milliseconds: 2200),
+                                showCloseIcon: true,
                               ),
                             );
                           }
@@ -604,8 +650,8 @@ class CartSummaryPanel extends StatelessWidget {
               ),
             ],
 
-            // Action: PRINT BILL (only for Delivery or when updating an existing bill)
-            if (pos.orderType == OrderType.delivery || pos.activeBillForEdit != null)
+            // Action: PRINT BILL (only when updating an existing bill)
+            if (pos.activeBillForEdit != null)
               SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -616,12 +662,20 @@ class CartSummaryPanel extends StatelessWidget {
                     elevation: 0,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
-                  icon: const Icon(Icons.print_rounded, size: 20),
+                  icon: pos.isProcessingBilling
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.print_rounded, size: 20),
                   label: Text(
-                    pos.activeBillForEdit != null ? 'PRINT UPDATED BILL' : 'PRINT BILL',
+                    pos.isProcessingBilling
+                        ? 'PRINTING BILL...'
+                        : (pos.activeBillForEdit != null ? 'PRINT UPDATED BILL' : 'PRINT BILL'),
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, letterSpacing: 0.5),
                   ),
-                onPressed: pos.cart.isEmpty
+                onPressed: (pos.cart.isEmpty || pos.isProcessingBilling)
                     ? null
                     : () async {
                         if (pos.orderType == OrderType.dineIn && pos.selectedTable == null) {
@@ -650,10 +704,14 @@ class CartSummaryPanel extends StatelessWidget {
 
                         final phone = pos.customerPhoneController.text.trim();
                         if (phone.isNotEmpty && (phone.length != 10 || !RegExp(r'^\d{10}$').hasMatch(phone))) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          final m = ScaffoldMessenger.of(context);
+                          m.clearSnackBars();
+                          m.showSnackBar(
                             const SnackBar(
                               content: Text('Customer Phone must be exactly 10 digits.'),
                               backgroundColor: Colors.redAccent,
+                              duration: Duration(milliseconds: 2000),
+                              showCloseIcon: true,
                             ),
                           );
                           return;
@@ -674,10 +732,14 @@ class CartSummaryPanel extends StatelessWidget {
                               builder: (_) => BillReceiptDialog(bill: bill),
                             );
                           } else if (pos.errorMessage != null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            final m = ScaffoldMessenger.of(context);
+                            m.clearSnackBars();
+                            m.showSnackBar(
                               SnackBar(
                                 content: Text(pos.errorMessage!),
                                 backgroundColor: Colors.red.shade700,
+                                duration: const Duration(milliseconds: 2200),
+                                showCloseIcon: true,
                               ),
                             );
                           }
@@ -717,8 +779,8 @@ class CartSummaryPanel extends StatelessWidget {
                 children: [
                   Icon(
                     Icons.table_restaurant_rounded,
-                    size: 15,
-                    color: pos.selectedTable == null ? Colors.red.shade700 : AppTheme.primary,
+                    size: 14,
+                    color: pos.selectedTable == null ? const Color(0xFFE11D48) : const Color(0xFF0F172A),
                   ),
                   const SizedBox(width: 5),
                   Text(
@@ -727,42 +789,17 @@ class CartSummaryPanel extends StatelessWidget {
                         : 'Table: ${pos.selectedTable!.tableName}',
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: pos.selectedTable == null ? Colors.red.shade700 : AppTheme.primary,
+                      fontWeight: FontWeight.w700,
+                      color: pos.selectedTable == null ? const Color(0xFFE11D48) : const Color(0xFF0F172A),
                     ),
                   ),
                 ],
-              ),
-              InkWell(
-                onTap: () {
-                  showDialog(
-                    context: context,
-                    builder: (_) => TableMergeDialog(
-                      posProvider: pos,
-                      initialPrimaryTable: pos.selectedTable,
-                    ),
-                  );
-                },
-                borderRadius: BorderRadius.circular(4),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  child: Row(
-                    children: [
-                      Icon(Icons.merge_type_rounded, size: 13, color: AppTheme.primary),
-                      SizedBox(width: 3),
-                      Text(
-                        'Merge',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ],
           ),
           const SizedBox(height: 6),
           SizedBox(
-            height: 38,
+            height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: pos.tables.length,
@@ -780,7 +817,22 @@ class CartSummaryPanel extends StatelessWidget {
                 return Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: () => pos.selectTable(table),
+                    onTap: () {
+                      if (isOccupied && (pos.currentActiveOrderId == null || table.activeOrderId != pos.currentActiveOrderId)) {
+                        final m = ScaffoldMessenger.of(context);
+                        m.clearSnackBars();
+                        m.showSnackBar(
+                          SnackBar(
+                            content: Text('${table.tableName} is occupied by Order #${table.displayOrderNumber.isNotEmpty ? table.displayOrderNumber : (table.activeOrderNumber ?? "Active")}. Select another table or edit that order in Active Orders.'),
+                            backgroundColor: Colors.orange.shade900,
+                            duration: const Duration(milliseconds: 2200),
+                            showCloseIcon: true,
+                          ),
+                        );
+                        return;
+                      }
+                      pos.selectTable(table);
+                    },
                     borderRadius: BorderRadius.circular(8),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 140),
@@ -788,21 +840,21 @@ class CartSummaryPanel extends StatelessWidget {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: isSelected
-                            ? AppTheme.primary
-                            : (isOccupied ? Colors.orange.shade50 : AppTheme.surface),
+                            ? const Color(0xFF0F172A)
+                            : (isOccupied ? const Color(0xFFFFFBEB) : Colors.white),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
                           color: isSelected
-                              ? AppTheme.primary
-                              : (isOccupied ? Colors.orange.shade400 : AppTheme.surfaceBorder),
-                          width: isSelected ? 1.6 : 1.0,
+                              ? const Color(0xFF0F172A)
+                              : (isOccupied ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0)),
+                          width: isSelected ? 1.4 : 0.9,
                         ),
                         boxShadow: [
                           if (isSelected)
-                            BoxShadow(
-                              color: AppTheme.primary.withAlpha(45),
+                            const BoxShadow(
+                              color: Color(0x180F172A),
                               blurRadius: 4,
-                              offset: const Offset(0, 1),
+                              offset: Offset(0, 1),
                             ),
                         ],
                       ),
@@ -810,14 +862,14 @@ class CartSummaryPanel extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (isSelected) ...[
-                            const Icon(Icons.check_rounded, size: 13, color: Colors.white),
+                            const Icon(Icons.check_rounded, size: 12, color: Colors.white),
                             const SizedBox(width: 4),
                           ] else if (isOccupied) ...[
                             Container(
                               width: 6,
                               height: 6,
                               decoration: const BoxDecoration(
-                                color: Colors.orange,
+                                color: Color(0xFFD97706),
                                 shape: BoxShape.circle,
                               ),
                             ),
@@ -826,11 +878,11 @@ class CartSummaryPanel extends StatelessWidget {
                           Text(
                             table.isMerged ? '$displayLabel+' : displayLabel,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                               color: isSelected
                                   ? Colors.white
-                                  : (isOccupied ? Colors.orange.shade900 : AppTheme.textPrimary),
+                                  : (isOccupied ? const Color(0xFFB45309) : const Color(0xFF1E293B)),
                             ),
                           ),
                         ],
@@ -1172,20 +1224,20 @@ class CartSummaryPanel extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: AppTheme.surfaceLight,
+        color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.surfaceBorder, width: 0.8),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.person_outline_rounded, size: 14, color: AppTheme.primary),
+              const Icon(Icons.person_outline_rounded, size: 14, color: Color(0xFF64748B)),
               const SizedBox(width: 5),
               const Text(
-                'Customer Info (Optional • 10-Digit Phone)',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                'Customer Info (Optional)',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
               ),
               const Spacer(),
               if (pos.customerNameController.text.isNotEmpty || pos.customerPhoneController.text.isNotEmpty)
@@ -1193,7 +1245,7 @@ class CartSummaryPanel extends StatelessWidget {
                   onTap: () => pos.clearCustomerDetails(),
                   child: const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Text('Clear', style: TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold)),
+                    child: Text('Clear', style: TextStyle(fontSize: 10, color: Color(0xFFEF4444), fontWeight: FontWeight.bold)),
                   ),
                 ),
             ],

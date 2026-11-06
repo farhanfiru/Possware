@@ -2,70 +2,70 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
-  // Brand & Palette matching the Deep Crimson Wine theme
-  static const Color primary = Color(0xFF7D0A26);         // Deep Crimson / Wine Red
-  static const Color primaryDark = Color(0xFF5E071D);
-  static const Color primaryLight = Color(0xFFFDF2F4);    // Light Rose Tint
-  static const Color primaryBorder = Color(0xFFF4B5C3);   // Soft Crimson Border
+  // Brand & Palette: Premium Wine & Deep Bordeaux (sophisticated & modern)
+  static const Color primary = Color(0xFF881337);         // Deep Bordeaux / Crimson Wine
+  static const Color primaryDark = Color(0xFF4C0519);     // Deep Blackcurrant
+  static const Color primaryLight = Color(0xFFFFF1F2);    // Ultra-soft Rose tint
+  static const Color primaryBorder = Color(0xFFFDA4AF);   // Refined rose accent border
 
   // Neutral Background & Surfaces - Ultra-clean modern canvas
-  static const Color background = Color(0xFFF8FAFC);      // Clean Soft Off-White
-  static const Color surface = Color(0xFFFFFFFF);         // Crisp White Card Surface
-  static const Color surfaceLight = Color(0xFFF1F5F9);    // Soft Slate Gray
-  static const Color surfaceBorder = Color(0xFFE2E8F0);   // Subtle Modern Border
-  static const Color cardBorder = Color(0x0E000000);      // Hairline ambient border
+  static const Color background = Color(0xFFF8FAFC);      // Slate 50 clean background
+  static const Color surface = Color(0xFFFFFFFF);         // Crisp White
+  static const Color surfaceLight = Color(0xFFF1F5F9);    // Slate 100 soft background
+  static const Color surfaceBorder = Color(0xFFE2E8F0);   // Slate 200 hairline border
+  static const Color cardBorder = Color(0x0D0F172A);      // 5% Slate-900 border
 
-  // Text Colors
-  static const Color textPrimary = Color(0xFF0F172A);     // High Contrast Charcoal Slate
-  static const Color textSecondary = Color(0xFF64748B);   // Modern Neutral Slate
-  static const Color textMuted = Color(0xFF94A3B8);       // Muted Slate
+  // High-contrast, crystal-clear typography
+  static const Color textPrimary = Color(0xFF0F172A);     // Slate 900
+  static const Color textSecondary = Color(0xFF475569);   // Slate 600
+  static const Color textMuted = Color(0xFF94A3B8);       // Slate 400
 
   // Payment & Metric Pills
-  static const Color cashGreen = Color(0xFF15803D);       // Forest Green
-  static const Color cashGreenBg = Color(0xFFDCFCE7);     // Mint Pill Background
-  static const Color upiBlue = Color(0xFF0369A1);         // Deep Sky Blue
-  static const Color upiBlueBg = Color(0xFFE0F2FE);       // Light Blue Pill Background
-  static const Color cardOrange = Color(0xFFC2410C);
-  static const Color cardOrangeBg = Color(0xFFFFEDD5);
+  static const Color cashGreen = Color(0xFF059669);       // Emerald 600
+  static const Color cashGreenBg = Color(0xFFECFDF5);     // Emerald 50
+  static const Color upiBlue = Color(0xFF0284C7);         // Sky 600
+  static const Color upiBlueBg = Color(0xFFF0F9FF);       // Sky 50
+  static const Color cardOrange = Color(0xFFEA580C);      // Orange 600
+  static const Color cardOrangeBg = Color(0xFFFFF7ED);    // Orange 50
 
-  // Smooth Curves & Glassmorphism Defaults
+  // Modern Curve Defaults
   static const double radiusSmall = 8.0;
   static const double radiusMedium = 12.0;
   static const double radiusDefault = 16.0;
   static const double radiusLarge = 20.0;
-  static const double radiusPill = 30.0;
+  static const double radiusPill = 999.0;
 
-  // Multi-layered diffuse ambient shadows for organic depth
+  // Refined organic ambient shadows
   static const List<BoxShadow> shadowSoft = [
     BoxShadow(
-      color: Color(0x06000000),
+      color: Color(0x040F172A),
       blurRadius: 6,
-      offset: Offset(0, 2),
+      offset: Offset(0, 1),
     ),
   ];
 
   static const List<BoxShadow> shadowCard = [
     BoxShadow(
-      color: Color(0x05000000),
+      color: Color(0x040F172A),
       blurRadius: 4,
       offset: Offset(0, 1),
     ),
     BoxShadow(
-      color: Color(0x08000000),
+      color: Color(0x060F172A),
       blurRadius: 16,
-      offset: Offset(0, 5),
+      offset: Offset(0, 4),
     ),
   ];
 
   static const List<BoxShadow> shadowFloating = [
     BoxShadow(
-      color: Color(0x08000000),
-      blurRadius: 8,
-      offset: Offset(0, 3),
+      color: Color(0x080F172A),
+      blurRadius: 12,
+      offset: Offset(0, 4),
     ),
     BoxShadow(
-      color: Color(0x14000000),
-      blurRadius: 24,
+      color: Color(0x0E0F172A),
+      blurRadius: 28,
       offset: Offset(0, 10),
     ),
   ];
@@ -221,6 +221,21 @@ class AppTheme {
     }
   }
 
+  static TextTheme _buildTextTheme() {
+    try {
+      return GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme).apply(
+        bodyColor: textPrimary,
+        displayColor: textPrimary,
+      );
+    } catch (_) {
+      return ThemeData.light().textTheme.apply(
+        bodyColor: textPrimary,
+        displayColor: textPrimary,
+        fontFamily: 'sans-serif',
+      );
+    }
+  }
+
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
@@ -234,10 +249,7 @@ class AppTheme {
         surfaceContainerHighest: surfaceLight,
         outline: surfaceBorder,
       ),
-      textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.light().textTheme).apply(
-        bodyColor: textPrimary,
-        displayColor: textPrimary,
-      ),
+      textTheme: _buildTextTheme(),
       appBarTheme: const AppBarTheme(
         backgroundColor: surface,
         elevation: 0,
@@ -319,6 +331,14 @@ class AppTheme {
         color: surfaceBorder,
         thickness: 0.8,
         space: 1,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        dismissDirection: DismissDirection.down,
+        showCloseIcon: true,
+        closeIconColor: Colors.white,
       ),
     );
   }

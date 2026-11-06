@@ -41,6 +41,7 @@ class LocalStorageService {
         _loadTablesFromDisk(),
         _loadBillsFromDisk(),
         _loadOrdersFromDisk(),
+        _loadTerminalOrdersFromDisk(),
       ]);
 
       // Seed fallback catalog if disk cache was completely empty
@@ -183,6 +184,11 @@ class LocalStorageService {
     await _saveBillsToDisk();
   }
 
+  Future<void> deleteBill(String billId) async {
+    _cachedBills.removeWhere((b) => b.id == billId || b.orderId == billId);
+    await _saveBillsToDisk();
+  }
+
   Future<void> _saveBillsToDisk() async {
     try {
       if (_docsDir == null) return;
@@ -222,12 +228,97 @@ class LocalStorageService {
     await _saveOrdersToDisk();
   }
 
+  // Phase 3: Maps orderId -> timestamp when it was marked terminal with 24h TTL
+  final Map<String, DateTime> _terminalOrderTimestamps = {};
+  Set<String> get closedOrCancelledOrderIds => Set.unmodifiable(_terminalOrderTimestamps.keys);
+
+  Future<void> _loadTerminalOrdersFromDisk() async {
+    try {
+      final file = _getFile('cfc_cache_terminal_orders.json');
+      if (await file.exists()) {
+        final content = await file.readAsString();
+        final dynamic decoded = jsonDecode(content);
+        final now = DateTime.now();
+        final cutoff24h = now.subtract(const Duration(hours: 24));
+
+        _terminalOrderTimestamps.clear();
+
+        if (decoded is List) {
+          // Backward compatibility: legacy simple list of string IDs
+          for (final item in decoded) {
+            if (item is String && item.isNotEmpty) {
+              _terminalOrderTimestamps[item] = now;
+            }
+          }
+        } else if (decoded is Map) {
+          // Modern format: { "order_id": "ISO_TIMESTAMP" }
+          for (final entry in decoded.entries) {
+            final oId = entry.key;
+            final tStr = entry.value as String?;
+            if (tStr != null) {
+              final t = DateTime.tryParse(tStr);
+              if (t != null && t.isAfter(cutoff24h)) {
+                _terminalOrderTimestamps[oId] = t;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveTerminalOrdersToDisk() async {
+    try {
+      if (_docsDir == null) return;
+      final file = _getFile('cfc_cache_terminal_orders.json');
+      final Map<String, String> toSave = {};
+      for (final entry in _terminalOrderTimestamps.entries) {
+        toSave[entry.key] = entry.value.toIso8601String();
+      }
+      await file.writeAsString(jsonEncode(toSave));
+    } catch (_) {}
+  }
+
+  void markOrderTerminal(String orderId) {
+    if (orderId.trim().isEmpty) return;
+    _terminalOrderTimestamps[orderId.trim()] = DateTime.now();
+    _saveTerminalOrdersToDisk();
+  }
+
+  void unmarkOrderTerminal(String orderId) {
+    if (orderId.trim().isEmpty) return;
+    if (_terminalOrderTimestamps.remove(orderId.trim()) != null) {
+      _saveTerminalOrdersToDisk();
+    }
+  }
+
+  /// Phase 3 Reconcile: Purges any orders that Supabase authoritatively says are OPEN
+  void reconcileWithRemoteOpenOrders(Iterable<String> openOrderIds) {
+    bool changed = false;
+    for (final id in openOrderIds) {
+      if (_terminalOrderTimestamps.remove(id.trim()) != null) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      _saveTerminalOrdersToDisk();
+    }
+  }
+
+  void clearTerminalOrders() {
+    _terminalOrderTimestamps.clear();
+    _saveTerminalOrdersToDisk();
+  }
+
   Future<void> removeOrder(String orderId) async {
-    _cachedOrders.removeWhere((o) => o.id == orderId);
+    if (orderId.trim().isEmpty) return;
+    _cachedOrders.removeWhere((o) => o.id == orderId.trim());
     await _saveOrdersToDisk();
   }
 
-  Future<void> deleteOrder(String orderId) => removeOrder(orderId);
+  Future<void> deleteOrder(String orderId) {
+    return removeOrder(orderId);
+  }
 
   Future<void> _saveOrdersToDisk() async {
     try {

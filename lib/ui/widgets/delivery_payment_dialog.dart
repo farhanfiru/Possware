@@ -202,30 +202,32 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
               // Amount to Collect Banner
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFEF2F2),
+                  color: const Color(0xFF0F172A),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFFCA5A5), width: 1.2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x180F172A),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
+                    const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'AMOUNT TO COLLECT',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                fontSize: 11,
-                                color: Color(0xFFB91C1C),
-                                letterSpacing: 0.5,
-                              ),
+                        children: [
+                          Text(
+                            'AMOUNT TO COLLECT',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11,
+                              color: Color(0xFF94A3B8),
+                              letterSpacing: 0.8,
                             ),
                           ),
                           SizedBox(height: 2),
@@ -234,8 +236,8 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFFDC2626),
+                              fontSize: 10.5,
+                              color: Color(0xFF64748B),
                             ),
                           ),
                         ],
@@ -251,7 +253,8 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                           style: const TextStyle(
                             fontWeight: FontWeight.w900,
                             fontSize: 22,
-                            color: Color(0xFFB91C1C),
+                            letterSpacing: -0.5,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -490,27 +493,36 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFFDCFCE7) : AppTheme.surfaceLight,
+            color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? const Color(0xFF16A34A) : AppTheme.surfaceBorder,
-              width: isSelected ? 1.5 : 0.9,
+              color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
+              width: 1,
             ),
+            boxShadow: isSelected
+                ? const [
+                    BoxShadow(
+                      color: Color(0x180F172A),
+                      blurRadius: 4,
+                      offset: Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
           child: Column(
             children: [
               Icon(
                 icon,
                 size: 20,
-                color: isSelected ? const Color(0xFF15803D) : AppTheme.textSecondary,
+                color: isSelected ? Colors.white : const Color(0xFF64748B),
               ),
               const SizedBox(height: 4),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: isSelected ? const Color(0xFF15803D) : AppTheme.textPrimary,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? Colors.white : const Color(0xFF475569),
                 ),
               ),
             ],
@@ -615,10 +627,13 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
     setState(() => _isProcessing = false);
 
     if (ok) {
+      messenger.clearSnackBars();
       messenger.showSnackBar(
         SnackBar(
           content: Text('Delivery completed & ${Formatters.currency(remaining)} collected via $_selectedMethod!'),
           backgroundColor: const Color(0xFF15803D),
+          duration: const Duration(milliseconds: 2000),
+          showCloseIcon: true,
         ),
       );
       navigator.pop(true);

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import '../../data/models/bill.dart';
+import '../../data/models/bill_item.dart';
 import 'formatters.dart';
+import 'shop_registry.dart';
 
 enum EscPosAlign { left, center, right }
 enum EscPosSize { normal, doubleHeight, doubleWidth, large }
@@ -138,6 +140,36 @@ class EscPosBuilder {
     return this;
   }
 
+  /// Print four columns (Item, Qty, Price, Total)
+  EscPosBuilder row4(
+    String col1,
+    String col2,
+    String col3,
+    String col4, {
+    bool isHeader = false,
+  }) {
+    // 80mm (48 chars): Item (23), Qty (4), Price (9), Total (12) -> 23 + 4 + 9 + 12 = 48
+    // 58mm (32 chars): Item (14), Qty (3), Price (7), Total (8)  -> 14 + 3 + 7 + 8 = 32
+    final qtyWidth = is58mm ? 3 : 4;
+    final priceWidth = is58mm ? 7 : 9;
+    final totalWidth = is58mm ? 8 : 12;
+    final itemWidth = maxChars - qtyWidth - priceWidth - totalWidth;
+
+    String itemStr = col1;
+    if (itemStr.length > itemWidth) {
+      itemStr = itemStr.substring(0, itemWidth);
+    } else {
+      itemStr = itemStr.padRight(itemWidth);
+    }
+
+    final qtyStr = col2.padLeft(qtyWidth);
+    final priceStr = col3.padLeft(priceWidth);
+    final totalStr = col4.padLeft(totalWidth);
+
+    text('$itemStr$qtyStr$priceStr$totalStr', alignment: EscPosAlign.left, isBold: isHeader);
+    return this;
+  }
+
   /// Feed N lines
   EscPosBuilder feed(int n) {
     for (int i = 0; i < n; i++) {
@@ -184,14 +216,15 @@ class EscPosBuilder {
     builder.doubleHr();
 
     // 2. Bill Meta
-    builder.row2('Bill: #${bill.displayBillNumber}', Formatters.formatTime(bill.printedAt ?? bill.createdAt), isBold: true);
-    if (bill.orderNumber != null) {
-      builder.row2('Order: #${bill.orderNumber}', bill.orderType ?? 'Dine In');
-    }
+    final dateStr = Formatters.formatDate(bill.printedAt ?? bill.createdAt);
+    final timeStr = Formatters.formatTime(bill.printedAt ?? bill.createdAt);
+    builder.row2('Bill: #${bill.displayBillNumber}', '$dateStr $timeStr', isBold: true);
+    builder.row2('Order Type:', bill.orderType ?? 'Dine In');
     if (bill.currentVersion > 1) {
       builder.row2('Bill Revision:', 'v${bill.currentVersion}', isBold: true);
     }
-    if (bill.tableDisplay != null && bill.tableDisplay!.isNotEmpty && bill.tableDisplay != 'N/A') {
+    final isDineIn = (bill.orderType?.toLowerCase() == 'dine in');
+    if (isDineIn && bill.tableDisplay != null && bill.tableDisplay!.isNotEmpty && bill.tableDisplay != 'N/A') {
       builder.row2('Dining Table:', bill.tableDisplay!, isBold: true);
     }
     if (bill.customerName != null && bill.customerName!.trim().isNotEmpty) {
@@ -206,35 +239,41 @@ class EscPosBuilder {
 
     builder.hr();
 
-    // 3. Items Table Header
-    builder.row3('ITEM', 'QTY', 'AMOUNT', isHeader: true);
+    // 3. Items Table Header (ITEM, QTY, PRICE, TOTAL)
+    builder.row4('ITEM', 'QTY', 'PRICE', 'TOTAL', isHeader: true);
     builder.hr(ch: '-');
 
-    // 4. Items List (grouped or listed)
+    // 4. Items List (Grouped by Shop)
+    final Map<String, List<BillItem>> itemsByShop = {};
     for (final item in bill.items) {
-      builder.row3(
-        item.productName,
-        '${item.quantity}',
-        'Rs.${item.subtotal.toStringAsFixed(2)}',
-      );
+      final sName = ShopRegistry.resolve(item.shopId, item.shopName);
+      itemsByShop.putIfAbsent(sName.toUpperCase(), () => []).add(item);
+    }
+
+    for (final entry in itemsByShop.entries) {
+      builder.text('--- ${entry.key} ---', isBold: true);
+      for (final item in entry.value) {
+        builder.row4(
+          item.productName,
+          '${item.quantity}',
+          item.unitPrice.toStringAsFixed(2),
+          item.subtotal.toStringAsFixed(2),
+        );
+      }
     }
 
     builder.hr(ch: '-');
 
-    // 5. Financial Summary
-    builder.row2('Subtotal:', 'Rs.${bill.subtotal.toStringAsFixed(2)}');
-    if (bill.discount > 0) {
-      builder.row2('Discount:', '-Rs.${bill.discount.toStringAsFixed(2)}');
-    }
-    if (bill.tax > 0) {
-      builder.row2('Tax / GST:', '+Rs.${bill.tax.toStringAsFixed(2)}');
+    // 5. Financial Summary (No discount, tax, or subtotal)
+    if (bill.isParcel && bill.parcelCharge > 0) {
+      builder.row2('Packing Charge:', '+Rs.${bill.parcelCharge.toStringAsFixed(2)}');
     }
 
     builder.doubleHr();
 
     // 6. Net Total
     builder.row2(
-      'NET TOTAL:',
+      'TOTAL AMOUNT:',
       'Rs.${bill.totalAmount.toStringAsFixed(2)}',
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
@@ -257,7 +296,6 @@ class EscPosBuilder {
     }
 
     builder.feed(1);
-    builder.text('Date: ${Formatters.formatDate(bill.createdAt)}', alignment: EscPosAlign.center);
     builder.text('*** THANK YOU! VISIT AGAIN ***', alignment: EscPosAlign.center);
     builder.cut();
 

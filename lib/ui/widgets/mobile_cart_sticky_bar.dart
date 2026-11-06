@@ -22,24 +22,19 @@ class MobileCartStickyBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
           decoration: BoxDecoration(
-            color: const Color(0xF20F172A), // Sleek Charcoal Slate Frosted
-            borderRadius: BorderRadius.circular(26),
+            color: const Color(0xF50F172A), // Sleek Frosted Dark Slate
+            borderRadius: BorderRadius.circular(22),
             border: Border.all(
-              color: Colors.white.withAlpha(45),
-              width: 1.1,
+              color: Colors.white.withAlpha(35),
+              width: 1.0,
             ),
-            boxShadow: [
-              const BoxShadow(
-                color: Color(0x25000000),
-                blurRadius: 18,
-                offset: Offset(0, 6),
-              ),
+            boxShadow: const [
               BoxShadow(
-                color: AppTheme.primary.withAlpha(50),
-                blurRadius: 14,
-                offset: const Offset(0, 3),
+                color: Color(0x28000000),
+                blurRadius: 16,
+                offset: Offset(0, 6),
               ),
             ],
           ),
@@ -56,8 +51,8 @@ class MobileCartStickyBar extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
-                            color: Colors.white.withAlpha(30),
-                            borderRadius: BorderRadius.circular(10),
+                            color: Colors.white.withAlpha(25),
+                            borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             '$totalItems ${totalItems == 1 ? 'ITEM' : 'ITEMS'}',
@@ -69,7 +64,8 @@ class MobileCartStickyBar extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (pos.currentActiveOrderNumber != null) ...[
+                        if (pos.currentActiveOrderNumber != null &&
+                            pos.activeOrders.any((o) => o.id == pos.currentActiveOrderId)) ...[
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
@@ -111,21 +107,17 @@ class MobileCartStickyBar extends StatelessWidget {
                 color: Colors.transparent,
                 child: InkWell(
                   onTap: () => _openMobileCartSheet(context, pos),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(16),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF8E0E2E), Color(0xFF6B061E)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
+                      color: AppTheme.primary,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: const [
                         BoxShadow(
-                          color: AppTheme.primary.withAlpha(90),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
+                          color: Color(0x2A000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 2),
                         ),
                       ],
                     ),

@@ -1,3 +1,5 @@
+import '../../core/utils/shop_registry.dart';
+
 class BillItem {
   final String id;
   final String billId;
@@ -24,26 +26,12 @@ class BillItem {
   });
 
   factory BillItem.fromJson(Map<String, dynamic> json) {
-    String? resolvedShopName = json['shop_name'] as String?;
-    if (resolvedShopName == null && json['shops'] != null && json['shops'] is Map) {
-      resolvedShopName = json['shops']['name'] as String?;
+    String? rawShopName = json['shop_name'] as String?;
+    if (rawShopName == null && json['shops'] != null && json['shops'] is Map) {
+      rawShopName = json['shops']['name'] as String?;
     }
-    if (resolvedShopName == null || resolvedShopName.trim().isEmpty || resolvedShopName.toLowerCase() == 'shop') {
-      final sId = (json['shop_id'] as String? ?? '').toLowerCase();
-      if (sId.contains('1101') || sId.contains('thejaj')) {
-        resolvedShopName = 'Thejaj';
-      } else if (sId.contains('1102') || sId.contains('fruvia')) {
-        resolvedShopName = 'Fruvia';
-      } else if (sId.contains('1103') || sId.contains('chai')) {
-        resolvedShopName = 'Chai Latte';
-      } else if (sId.contains('1104') || sId.contains('smoocho')) {
-        resolvedShopName = 'Smoocho';
-      }
-    }
-
-    if (resolvedShopName != null && resolvedShopName.toLowerCase().contains('smoocho')) {
-      resolvedShopName = 'Smoocho';
-    }
+    final sId = json['shop_id'] as String? ?? '';
+    final resolvedShopName = ShopRegistry.resolve(sId, rawShopName);
 
     return BillItem(
       id: json['id'] as String? ?? '',

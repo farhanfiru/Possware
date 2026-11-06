@@ -16,7 +16,12 @@ class PosContextHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasActiveBill = pos.activeBillForEdit != null;
-    final hasActiveOrder = pos.currentActiveOrderNumber != null;
+    final hasActiveOrder = pos.currentActiveOrderId != null &&
+        pos.currentActiveOrderNumber != null &&
+        pos.activeOrders.any((o) =>
+            o.id == pos.currentActiveOrderId ||
+            o.orderNumber == pos.currentActiveOrderNumber ||
+            o.displayOrderNumber == pos.currentActiveOrderNumber);
 
     if (!hasActiveBill && !hasActiveOrder) {
       return const SizedBox.shrink();

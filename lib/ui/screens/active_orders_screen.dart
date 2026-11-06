@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/shop_registry.dart';
 import '../../data/models/order.dart';
 import '../../providers/pos_provider.dart';
-import '../widgets/bill_receipt_dialog.dart';
 
 class ActiveOrdersScreen extends StatefulWidget {
   final VoidCallback? onSwitchToPos;
@@ -17,6 +17,7 @@ class ActiveOrdersScreen extends StatefulWidget {
 
 class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
   String _selectedFilter = 'ALL';
+  final Set<String> _closingOrderIds = {};
 
   @override
   Widget build(BuildContext context) {
@@ -107,44 +108,59 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Active Orders List
+                // Active Orders List with Slide Down to Refresh
                 Expanded(
-                  child: activeOrders.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primaryLight,
-                                  shape: BoxShape.circle,
+                  child: RefreshIndicator(
+                    onRefresh: () async {
+                      await pos.loadActiveOrders();
+                      await pos.loadTables();
+                    },
+                    color: AppTheme.primary,
+                    child: activeOrders.isEmpty
+                        ? LayoutBuilder(
+                            builder: (context, constraints) => SingleChildScrollView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                                child: Center(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primaryLight,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Icons.receipt_long_outlined, size: 36, color: AppTheme.primary),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      const Text(
+                                        'No active orders in this filter',
+                                        style: TextStyle(color: AppTheme.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      const Text(
+                                        'Orders saved for later will appear here',
+                                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                child: const Icon(Icons.receipt_long_outlined, size: 36, color: AppTheme.primary),
                               ),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'No active orders in this filter',
-                                style: TextStyle(color: AppTheme.textPrimary, fontSize: 15, fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Orders saved for later will appear here',
-                                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                              ),
-                            ],
+                            ),
+                          )
+                        : ListView.separated(
+                            physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                            padding: const EdgeInsets.only(top: 4, bottom: 40),
+                            itemCount: activeOrders.length,
+                            separatorBuilder: (context, index) => const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final order = activeOrders[index];
+                              return _buildOrderCard(context, pos, order, isMobile);
+                            },
                           ),
-                        )
-                      : ListView.separated(
-                          physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                          padding: const EdgeInsets.only(top: 4, bottom: 40),
-                          itemCount: activeOrders.length,
-                          separatorBuilder: (context, index) => const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final order = activeOrders[index];
-                            return _buildOrderCard(context, pos, order, isMobile);
-                          },
-                        ),
+                  ),
                 ),
               ],
             ),
@@ -201,9 +217,7 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
 
   Widget _buildOrderCard(BuildContext context, PosProvider pos, OrderModel order, bool isMobile) {
     final tableName = pos.getTableForOrder(order);
-    final associatedBill = pos.recentBills.where((b) => b.orderId == order.id).firstOrNull;
-    final billDisplayNum = associatedBill?.displayBillNumber;
-    final displayTag = billDisplayNum != null ? '#$billDisplayNum' : '#${order.displayOrderNumber}';
+    final displayTag = '#${order.displayOrderNumber}';
 
     return Container(
       decoration: BoxDecoration(
@@ -374,21 +388,44 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
             ),
           ],
 
-          // Items summary chips
+          // Items summary chips categorized by shop with styled shop badge
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
-            runSpacing: 4,
+            runSpacing: 5,
             children: order.items.map((item) {
+              final shopName = ShopRegistry.resolve(item.shopId, item.shopName);
+              final shopColors = ShopRegistry.getShopColors(shopName);
+
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
                 decoration: BoxDecoration(
-                  color: AppTheme.surfaceLight,
+                  color: shopColors.bg,
                   borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: shopColors.border, width: 0.8),
                 ),
-                child: Text(
-                  '${item.productName} × ${item.quantity}',
-                  style: const TextStyle(fontSize: 11, color: AppTheme.textPrimary, fontWeight: FontWeight.w500),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '[$shopName]',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: shopColors.text,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${item.productName} × ${item.quantity}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               );
             }).toList(),
@@ -398,78 +435,172 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
           const Divider(height: 1),
           const SizedBox(height: 10),
 
-          // Action Buttons
+          // Action Buttons: CANCEL ORDER (Red) | EDIT ORDER | CLOSE ORDER
           Row(
             children: [
+              // 1. CANCEL ORDER (Red)
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    side: const BorderSide(color: AppTheme.primaryBorder, width: 1),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                    side: const BorderSide(color: Color(0xFFFCA5A5), width: 1),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    backgroundColor: const Color(0xFFFEF2F2),
                   ),
-                  icon: const Icon(Icons.edit_outlined, size: 14, color: AppTheme.primary),
-                  label: const Text('EDIT ITEMS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary)),
+                  icon: const Icon(Icons.cancel_outlined, size: 15, color: Color(0xFFDC2626)),
+                  label: const Text(
+                    'CANCEL',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFDC2626)),
+                  ),
                   onPressed: () async {
-                    await pos.reopenOrderById(order.id);
+                    final messenger = ScaffoldMessenger.of(context);
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text('Cancel Order #${order.displayOrderNumber}?'),
+                        content: Text(
+                          tableName != null
+                              ? 'Are you sure you want to cancel this order for $tableName? The table will be freed and this order will be removed.'
+                              : 'Are you sure you want to cancel Order #${order.displayOrderNumber}?',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('No, Keep'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('Yes, Cancel', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm == true) {
+                      final ok = await pos.cancelOrder(order);
+                      if (ok) {
+                        messenger.clearSnackBars();
+                        messenger.showSnackBar(
+                          SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            dismissDirection: DismissDirection.horizontal,
+                            showCloseIcon: true,
+                            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            content: Text('Order #${order.displayOrderNumber} has been cancelled.'),
+                            backgroundColor: const Color(0xFFDC2626),
+                            duration: const Duration(milliseconds: 2000),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 2. EDIT ORDER
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                    side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    backgroundColor: const Color(0xFFF8FAFC),
+                  ),
+                  icon: const Icon(Icons.edit_note_rounded, size: 16, color: Color(0xFF334155)),
+                  label: const Text(
+                    'EDIT',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                  ),
+                  onPressed: () {
+                    pos.reopenOrder(order);
                     if (widget.onSwitchToPos != null) {
                       widget.onSwitchToPos!();
                     }
                   },
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              // 3. CLOSE ORDER
               Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  icon: const Icon(Icons.print_rounded, size: 14),
-                  label: const Text('PRINT BILL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                  onPressed: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final res = await pos.printBillForOrder(order);
-                    final bill = res.bill;
-                    final printResult = res.result;
+                child: () {
+                  final isClosing = _closingOrderIds.contains(order.id);
+                  return ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F172A),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: isClosing
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.check_circle_rounded, size: 16),
+                    label: Text(
+                      isClosing ? 'CLOSING...' : 'CLOSE',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+                    ),
+                    onPressed: isClosing
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Close Order?'),
+                                content: Text(
+                                  tableName != null
+                                      ? 'Close Order #${order.displayOrderNumber} for $tableName? The table will be marked open and the bill will be moved to Payments.'
+                                      : 'Close Order #${order.displayOrderNumber}? The bill will be moved to Payments.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A)),
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Close Order'),
+                                  ),
+                                ],
+                              ),
+                            );
 
-                    if (messenger.mounted) {
-                      if (printResult.printedToThermal) {
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text('✓ Bill #${bill?.displayBillNumber ?? order.orderNumber} printed! Order moved to Payments.'),
-                            backgroundColor: AppTheme.cashGreen,
-                            duration: const Duration(seconds: 3),
-                          ),
-                        );
-                      } else if (printResult.savedPdfPath != null) {
-                        messenger.showSnackBar(
-                          const SnackBar(
-                            content: Text('📁 Printer Disconnected. Saved Bill PDF to Downloads and moved to Payments!'),
-                            backgroundColor: Color(0xFF263238),
-                            duration: Duration(seconds: 4),
-                          ),
-                        );
-                      } else {
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(printResult.message),
-                            backgroundColor: Colors.orange.shade800,
-                          ),
-                        );
-                      }
-                    }
-
-                    if (context.mounted && bill != null) {
-                      showDialog(
-                        context: context,
-                        builder: (_) => BillReceiptDialog(bill: bill, showEditButton: true),
-                      );
-                    }
-                  },
-                ),
+                            if (confirm == true) {
+                              setState(() => _closingOrderIds.add(order.id));
+                              try {
+                                final ok = await pos.closeOrder(order);
+                                if (mounted && ok) {
+                                  messenger.clearSnackBars();
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      behavior: SnackBarBehavior.floating,
+                                      dismissDirection: DismissDirection.horizontal,
+                                      showCloseIcon: true,
+                                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                      content: Text(
+                                        tableName != null
+                                            ? '✓ Order #${order.displayOrderNumber} closed! $tableName is now open. Bill moved to Payments.'
+                                            : '✓ Order #${order.displayOrderNumber} closed! Bill moved to Payments.',
+                                      ),
+                                      backgroundColor: AppTheme.cashGreen,
+                                      duration: const Duration(milliseconds: 2000),
+                                    ),
+                                  );
+                                }
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _closingOrderIds.remove(order.id));
+                                }
+                              }
+                            }
+                          },
+                  );
+                }(),
               ),
             ],
           ),

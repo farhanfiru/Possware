@@ -123,7 +123,7 @@ class DeliveryProvider extends ChangeNotifier {
         try {
           final billsResp = await _supabase
               .from('bills')
-              .select('*, payments(*), bill_items(*, shops(name))')
+              .select('*, bill_items(*, shops(name))')
               .inFilter('order_id', orderIds);
           for (final b in (billsResp as List)) {
             final bill = Bill.fromJson(b);
@@ -136,7 +136,7 @@ class DeliveryProvider extends ChangeNotifier {
       try {
         final recentDeliveryBillsResp = await _supabase
             .from('bills')
-            .select('*, payments(*), bill_items(*, shops(name)), orders(*)')
+            .select('*, bill_items(*, shops(name)), orders(*)')
             .order('created_at', ascending: false)
             .limit(40);
 
@@ -309,10 +309,11 @@ class DeliveryProvider extends ChangeNotifier {
             bill = Bill.fromJson(bResp);
           } else {
             String bNum;
-            try {
-              final numResp = await _supabase.rpc('generate_bill_number').timeout(const Duration(seconds: 4));
-              bNum = numResp as String;
-            } catch (_) {
+            if (delivery.billNumber != null && delivery.billNumber!.trim().isNotEmpty) {
+              bNum = Bill.formatBillNumber(delivery.billNumber!, DateTime.now());
+            } else if (delivery.orderNumber.trim().isNotEmpty) {
+              bNum = Bill.formatBillNumber(delivery.orderNumber, DateTime.now());
+            } else {
               bNum = await OfflineSyncService().generateOfflineBillNumber();
             }
             final newBillResp = await _supabase.from('bills').insert({
@@ -348,16 +349,7 @@ class DeliveryProvider extends ChangeNotifier {
               'p_bill_id': bill.id,
               'p_payments': payments,
             });
-          } catch (_) {
-            for (final p in payments) {
-              await _supabase.from('payments').insert({
-                'bill_id': bill.id,
-                'payment_method': (p['method'] as String? ?? 'CASH').toUpperCase(),
-                'amount': p['amount'],
-                'status': 'COMPLETED',
-              });
-            }
-          }
+          } catch (_) {}
         }
       }
 
@@ -381,11 +373,24 @@ class DeliveryProvider extends ChangeNotifier {
       // Also ensure bill payment status is marked PAID
       final effectiveBillId = bill?.id ?? delivery.billId;
       if (effectiveBillId != null) {
+        double dCash = 0.0;
+        double dUpi = 0.0;
+        if (paymentMethod == 'CASH') {
+          dCash = delivery.totalAmount;
+        } else if (paymentMethod == 'GPAY') {
+          dUpi = delivery.totalAmount;
+        } else if (paymentMethod == 'SPLIT') {
+          dCash = cashAmount ?? 0.0;
+          dUpi = gpayAmount ?? 0.0;
+        }
         try {
           await _supabase.from('bills').update({
             'status': 'PAID',
             'payment_status': 'PAID',
+            'payment_method': paymentMethod == 'GPAY' ? 'UPI' : paymentMethod,
             'paid_amount': delivery.totalAmount,
+            'cash_amount': dCash,
+            'upi_amount': dUpi,
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).eq('id', effectiveBillId);
         } catch (_) {}

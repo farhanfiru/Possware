@@ -11,6 +11,7 @@ import 'bill_history_screen.dart';
 import 'payment_counter_screen.dart';
 import 'pos_screen.dart';
 import 'printer_settings_screen.dart';
+import 'table_management_screen.dart';
 
 class MainLayoutScreen extends StatefulWidget {
   const MainLayoutScreen({super.key});
@@ -21,9 +22,57 @@ class MainLayoutScreen extends StatefulWidget {
 
 class _MainLayoutScreenState extends State<MainLayoutScreen> {
   int _currentTabIndex = 0;
+  late final PageController _pageController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController(initialPage: _currentTabIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _triggerTabRefresh(int index) {
+    final pos = context.read<PosProvider>();
+    switch (index) {
+      case 0:
+        pos.loadProducts();
+        pos.loadShops();
+        pos.loadTables();
+        break;
+      case 1:
+        pos.loadTables();
+        pos.loadActiveOrders();
+        break;
+      case 2:
+        pos.loadActiveOrders();
+        pos.loadTables();
+        break;
+      case 3:
+        pos.loadRecentBills();
+        break;
+      case 4:
+        pos.loadRecentBills();
+        break;
+    }
+  }
 
   void _switchToTab(int index) {
-    setState(() => _currentTabIndex = index);
+    if (_currentTabIndex != index) {
+      setState(() => _currentTabIndex = index);
+      if (_pageController.hasClients) {
+        _pageController.animateToPage(
+          index,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeInOut,
+        );
+      }
+    }
+    _triggerTabRefresh(index);
   }
 
   @override
@@ -35,6 +84,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
         final isMobile = constraints.maxWidth < 768;
 
         return Scaffold(
+          resizeToAvoidBottomInset: true,
           backgroundColor: AppTheme.background,
           // Compact top header (separate for mobile vs desktop)
           appBar: PreferredSize(
@@ -43,14 +93,68 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                 ? _buildMobileHeader(context, pos)
                 : _buildDesktopHeader(context, pos),
           ),
-          // IndexedStack preserves active state of all views (cart, forms, filters)
-          body: IndexedStack(
-            index: _currentTabIndex,
+          body: Column(
             children: [
-              const PosScreen(),
-              ActiveOrdersScreen(onSwitchToPos: () => _switchToTab(0)),
-              PaymentCounterScreen(onSwitchToPos: () => _switchToTab(0)),
-              const BillHistoryScreen(),
+              // Visible Sync Error Banner (Alerts cashier when background sync hits repeated failures)
+              ListenableBuilder(
+                listenable: OfflineSyncService(),
+                builder: (context, _) {
+                  final syncService = OfflineSyncService();
+                  if (!syncService.hasSyncErrors) return const SizedBox.shrink();
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    color: const Color(0xFFDC2626),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            syncService.lastSyncErrorMessage ?? 'Sync paused: An item failed repeated retries. Please check connection.',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: () => syncService.drainQueue(),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            backgroundColor: Colors.white.withAlpha(45),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Retry Now', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              Expanded(
+                child: PageView(
+                  controller: _pageController,
+                  physics: const ClampingScrollPhysics(),
+                  onPageChanged: (index) {
+                    setState(() => _currentTabIndex = index);
+                    _triggerTabRefresh(index);
+                  },
+                  children: [
+                    _KeepAliveWrapper(child: const PosScreen()),
+                    _KeepAliveWrapper(child: TableManagementScreen(onSwitchToPos: () => _switchToTab(0))),
+                    _KeepAliveWrapper(child: ActiveOrdersScreen(onSwitchToPos: () => _switchToTab(0))),
+                    _KeepAliveWrapper(child: PaymentCounterScreen(onSwitchToPos: () => _switchToTab(0))),
+                    const _KeepAliveWrapper(child: BillHistoryScreen()),
+                  ],
+                ),
+              ),
             ],
           ),
           // Bottom Navigation Bar only shown on Mobile
@@ -61,20 +165,13 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
   }
 
   // --------------------------------------------------------------------------
-  // Mobile Header matching Image 2 POSWare style
+  // Mobile Header - Clean Modern POS Top Bar
   // --------------------------------------------------------------------------
   Widget _buildMobileHeader(BuildContext context, PosProvider pos) {
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0x0E000000), width: 0.8)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x04000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 0.8)),
       ),
       child: SafeArea(
         bottom: false,
@@ -83,27 +180,59 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Logo & Title: Red receipt icon + CFC POS
+              // Brand Monogram & Name
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryLight,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.primaryBorder.withAlpha(120), width: 0.8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset(
+                      'assets/images/logo.png',
+                      width: 32,
+                      height: 32,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          'CFC',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
                     ),
-                    child: const Icon(Icons.receipt_long_rounded, color: AppTheme.primary, size: 18),
                   ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'CFC POS',
-                    style: TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.2,
-                      color: AppTheme.textPrimary,
-                    ),
+                  const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'CFC Food Court',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'Multi-Shop Terminal',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -111,97 +240,27 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
               // Status Badges & Quick Action
               Row(
                 children: [
-                  // Active Order Pill (if any)
-                  if (pos.currentActiveOrderNumber != null)
+                  // Active Order Pill (if any and order is truly active/open)
+                  if (pos.currentActiveOrderId != null &&
+                      pos.currentActiveOrderNumber != null &&
+                      pos.activeOrders.any((o) =>
+                          o.id == pos.currentActiveOrderId ||
+                          o.orderNumber == pos.currentActiveOrderNumber ||
+                          o.displayOrderNumber == pos.currentActiveOrderNumber))
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                       margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
                         '#${pos.currentActiveOrderNumber}',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
                       ),
                     ),
 
-                  // Offline Sync Queue indicator
-                  Consumer<OfflineSyncService>(
-                    builder: (context, syncSvc, _) {
-                      if (!syncSvc.hasPendingItems) return const SizedBox.shrink();
-                      return Container(
-                        margin: const EdgeInsets.only(right: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.orange.shade50,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.orange.shade300, width: 0.8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 8,
-                              height: 8,
-                              child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.orange.shade800),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '${syncSvc.pendingCount} queued',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.orange.shade900,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-
-                  // Supabase Live/Offline pill
-                  Consumer<OfflineSyncService>(
-                    builder: (context, syncSvc, _) {
-                      final isOnline = syncSvc.isOnline;
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isOnline ? AppTheme.cashGreenBg : Colors.amber.shade50,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isOnline ? AppTheme.cashGreen.withAlpha(80) : Colors.amber.shade300,
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isOnline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                              size: 12,
-                              color: isOnline ? AppTheme.cashGreen : Colors.amber.shade900,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              isOnline ? 'Online' : 'Offline (Local)',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: isOnline ? AppTheme.cashGreen : Colors.amber.shade900,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-
-                  const SizedBox(width: 6),
-
-                  // Top Right Printer Status Badge (Indicator + Tap to Configure)
+                  // Top Right Printer Status Badge (small, minimal)
                   const _PrinterStatusHeaderBadge(),
                 ],
               ),
@@ -229,14 +288,23 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
             // Brand / Logo
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryLight,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    width: 38,
+                    height: 38,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryLight,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                      ),
+                      child: const Icon(Icons.receipt_long_rounded, color: AppTheme.primary, size: 20),
+                    ),
                   ),
-                  child: const Icon(Icons.receipt_long_rounded, color: AppTheme.primary, size: 20),
                 ),
                 const SizedBox(width: 10),
                 const Column(
@@ -274,19 +342,26 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                     const SizedBox(width: 6),
                     _buildDesktopNavTab(
                       1,
+                      'Tables',
+                      Icons.table_restaurant_rounded,
+                      badgeCount: pos.tables.where((t) => t.isOccupied || t.isMerged).length,
+                    ),
+                    const SizedBox(width: 6),
+                    _buildDesktopNavTab(
+                      2,
                       'Active Orders',
                       Icons.receipt_long_rounded,
                       badgeCount: pos.activeOrders.length,
                     ),
                     const SizedBox(width: 6),
                     _buildDesktopNavTab(
-                      2,
+                      3,
                       'Payments',
                       Icons.payment_rounded,
                       badgeCount: pos.unpaidBills.length,
                     ),
                     const SizedBox(width: 6),
-                    _buildDesktopNavTab(3, 'Daily Sales', Icons.storefront_rounded),
+                    _buildDesktopNavTab(4, 'Daily Sales', Icons.storefront_rounded),
                   ],
                 ),
               ),
@@ -295,86 +370,13 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
             // Right Status & Clock
             Row(
               children: [
-                // Offline Sync Queue indicator
-                Consumer<OfflineSyncService>(
-                  builder: (context, syncSvc, _) {
-                    if (!syncSvc.hasPendingItems) return const SizedBox.shrink();
-                    return Container(
-                      margin: const EdgeInsets.only(right: 10),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.shade50,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.orange.shade300, width: 0.8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 10,
-                            height: 10,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.orange.shade800),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Offline Queue: ${syncSvc.pendingCount} syncing',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.orange.shade900,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-
-                // Online/Offline Supabase indicator
-                Consumer<OfflineSyncService>(
-                  builder: (context, syncSvc, _) {
-                    final isOnline = syncSvc.isOnline;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: isOnline ? AppTheme.cashGreenBg : Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: isOnline ? AppTheme.cashGreen.withAlpha(80) : Colors.amber.shade300,
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            isOnline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                            size: 14,
-                            color: isOnline ? AppTheme.cashGreen : Colors.amber.shade900,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            isOnline ? 'Online' : 'Offline (Local Mode)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: isOnline ? AppTheme.cashGreen : Colors.amber.shade900,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(width: 14),
-
                 // Isolated Live Clock (does not rebuild parent)
                 const _LiveClockWidget(),
 
                 const SizedBox(width: 14),
 
-                // Top Right Printer Status Badge
-                const _PrinterStatusHeaderBadge(isCompact: false),
+                // Top Right Printer Status Badge (small, minimal)
+                const _PrinterStatusHeaderBadge(isCompact: true),
               ],
             ),
           ],
@@ -390,14 +392,13 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: () => _switchToTab(index),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(9),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7.5),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryLight : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: isSelected ? Border.all(color: AppTheme.primary, width: 1.2) : null,
+            color: isSelected ? const Color(0xFF0F172A) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -405,31 +406,32 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
               Icon(
                 icon,
                 size: 16,
-                color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                color: isSelected ? Colors.white : AppTheme.textSecondary,
               ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                  color: isSelected ? AppTheme.primary : AppTheme.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? Colors.white : AppTheme.textPrimary,
+                  letterSpacing: -0.1,
                 ),
               ),
               if (badgeCount != null && badgeCount > 0) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                   decoration: BoxDecoration(
-                    color: AppTheme.primary,
+                    color: isSelected ? AppTheme.primary : const Color(0xFFE2E8F0),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     '$badgeCount',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      color: isSelected ? Colors.white : AppTheme.textPrimary,
                     ),
                   ),
                 ),
@@ -470,18 +472,24 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
               ),
               _buildBottomNavItem(
                 index: 1,
+                label: 'Tables',
+                icon: Icons.table_restaurant_rounded,
+                badgeCount: pos.tables.where((t) => t.isOccupied || t.isMerged).length,
+              ),
+              _buildBottomNavItem(
+                index: 2,
                 label: 'Orders',
                 icon: Icons.receipt_long_rounded,
                 badgeCount: pos.activeOrders.length,
               ),
               _buildBottomNavItem(
-                index: 2,
+                index: 3,
                 label: 'Payments',
                 icon: Icons.payment_rounded,
                 badgeCount: pos.unpaidBills.length,
               ),
               _buildBottomNavItem(
-                index: 3,
+                index: 4,
                 label: 'Daily Sales',
                 icon: Icons.storefront_rounded,
               ),
@@ -521,17 +529,17 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                       vertical: 3.5,
                     ),
                     decoration: BoxDecoration(
-                      color: isSelected ? AppTheme.primaryLight : Colors.transparent,
-                      borderRadius: BorderRadius.circular(14),
+                      color: isSelected ? AppTheme.primary.withAlpha(15) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: AnimatedScale(
-                      scale: isSelected ? 1.06 : 1.0,
+                      scale: isSelected ? 1.05 : 1.0,
                       duration: const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
                       child: Icon(
                         icon,
                         size: 20,
-                        color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                        color: isSelected ? AppTheme.primary : const Color(0xFF94A3B8),
                       ),
                     ),
                   ),
@@ -546,8 +554,8 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                           borderRadius: BorderRadius.circular(8),
                           boxShadow: [
                             BoxShadow(
-                              color: AppTheme.primary.withAlpha(80),
-                              blurRadius: 4,
+                              color: AppTheme.primary.withAlpha(60),
+                              blurRadius: 3,
                               offset: const Offset(0, 1),
                             ),
                           ],
@@ -567,9 +575,9 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                 label,
                 style: TextStyle(
                   fontSize: 10,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
                   letterSpacing: -0.1,
-                  color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                  color: isSelected ? AppTheme.primary : const Color(0xFF64748B),
                 ),
               ),
             ],
@@ -637,37 +645,38 @@ class _PrinterStatusHeaderBadge extends StatelessWidget {
         final printerSvc = PrinterService();
         final isConnected = printerSvc.isReadyToPrint;
 
-        final Color bgColor = isConnected ? AppTheme.cashGreenBg : Colors.amber.shade50;
-        final Color borderColor = isConnected ? AppTheme.cashGreen.withAlpha(80) : Colors.amber.shade400;
-        final Color textColor = isConnected ? AppTheme.cashGreen : Colors.amber.shade900;
-        final IconData icon = isConnected ? Icons.print_rounded : Icons.print_disabled_rounded;
-        final String label = isConnected ? 'Connected' : 'Disconnected';
-
         return InkWell(
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
             );
           },
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
             decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor, width: 0.8),
+              color: isConnected ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isConnected ? const Color(0xFF86EFAC) : const Color(0xFFCBD5E1),
+                width: 0.9,
+              ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 13, color: textColor),
+                Icon(
+                  Icons.print_rounded,
+                  size: 14,
+                  color: isConnected ? const Color(0xFF16A34A) : const Color(0xFF64748B),
+                ),
                 const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: isConnected ? const Color(0xFF16A34A) : const Color(0xFFEF4444),
+                    shape: BoxShape.circle,
                   ),
                 ),
               ],
@@ -676,5 +685,24 @@ class _PrinterStatusHeaderBadge extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+class _KeepAliveWrapper extends StatefulWidget {
+  final Widget child;
+  const _KeepAliveWrapper({required this.child});
+
+  @override
+  State<_KeepAliveWrapper> createState() => _KeepAliveWrapperState();
+}
+
+class _KeepAliveWrapperState extends State<_KeepAliveWrapper> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

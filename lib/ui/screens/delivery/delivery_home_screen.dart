@@ -40,8 +40,9 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     super.initState();
     _newOrderSubscription = NotificationService.instance.onNewOrder.listen((event) {
       if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(context).showSnackBar(
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
           SnackBar(
             content: Row(
               children: [
@@ -77,11 +78,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             margin: const EdgeInsets.all(12),
-            duration: const Duration(seconds: 6),
+            duration: const Duration(milliseconds: 3000),
+            showCloseIcon: true,
             action: SnackBarAction(
               label: 'VIEW',
               textColor: Colors.white,
               onPressed: () {
+                messenger.hideCurrentSnackBar();
                 _switchToTab(0);
               },
             ),
@@ -1763,10 +1766,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
         paymentMethod: delivery.bill?.paymentMethod ?? 'GPAY',
       );
       if (ok) {
+        messenger.clearSnackBars();
         messenger.showSnackBar(
           SnackBar(
             content: Text('Bill ${delivery.displayIdentifier} marked as delivered!'),
             backgroundColor: AppTheme.cashGreen,
+            duration: const Duration(milliseconds: 2000),
+            showCloseIcon: true,
           ),
         );
       }
