@@ -1526,11 +1526,14 @@ class PosProvider extends ChangeNotifier {
           await _supabase.from('bill_items').delete().eq('bill_id', bill.id).timeout(const Duration(seconds: 4));
         } catch (_) {}
 
+        final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
         final bItemsData = bill.items.map((i) {
-          final pid = (i.productId != null &&
-                  i.productId!.trim().isNotEmpty &&
-                  !i.productId!.startsWith('CUSTOM'))
-              ? i.productId!.trim()
+          final trimmedPid = i.productId?.trim();
+          final pid = (trimmedPid != null &&
+                  trimmedPid.isNotEmpty &&
+                  !trimmedPid.startsWith('CUSTOM') &&
+                  uuidRegex.hasMatch(trimmedPid))
+              ? trimmedPid
               : null;
           final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10)
               ? i.shopId.trim()

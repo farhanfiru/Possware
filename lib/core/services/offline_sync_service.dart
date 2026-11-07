@@ -877,11 +877,12 @@ class OfflineSyncService extends ChangeNotifier {
           } catch (_) {}
         }
 
+        final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
         for (final bi in billItems) {
           final m = Map<String, dynamic>.from(bi);
           m.remove('shop_name');
           final pid = m['product_id']?.toString().trim();
-          if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM')) {
+          if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM') || !uuidRegex.hasMatch(pid)) {
             m['product_id'] = null;
           }
           final sid = m['shop_id']?.toString().trim();
@@ -999,11 +1000,12 @@ class OfflineSyncService extends ChangeNotifier {
 
         // 2. Upsert bill items if provided
         if (payload['bill_items'] != null) {
+          final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
           final itemsList = (payload['bill_items'] as List).map((i) {
             final m = Map<String, dynamic>.from(i as Map);
             m.remove('shop_name');
             final pid = m['product_id']?.toString().trim();
-            if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM')) {
+            if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM') || !uuidRegex.hasMatch(pid)) {
               m['product_id'] = null;
             }
             final sid = m['shop_id']?.toString().trim();

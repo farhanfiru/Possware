@@ -264,7 +264,11 @@ class EscPosBuilder {
 
     builder.hr(ch: '-');
 
-    // 5. Financial Summary (No discount, tax, or subtotal)
+    // 5. Financial Summary
+    if (bill.discount > 0) {
+      builder.row2('Subtotal:', 'Rs.${bill.subtotal.toStringAsFixed(2)}');
+      builder.row2('Discount:', '-Rs.${bill.discount.toStringAsFixed(2)}');
+    }
     if (bill.isParcel && bill.parcelCharge > 0) {
       builder.row2('Packing Charge:', '+Rs.${bill.parcelCharge.toStringAsFixed(2)}');
     }

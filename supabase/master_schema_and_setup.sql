@@ -654,6 +654,7 @@ WITH valid_bills AS (
         b.id AS bill_id,
         b.business_date AS sale_date,
         b.subtotal AS bill_subtotal,
+        COALESCE(b.discount, 0) AS bill_discount,
         COALESCE(b.cash_amount, 0) AS bill_cash,
         COALESCE(b.upi_amount, 0) AS bill_upi
     FROM public.bills b
@@ -670,6 +671,11 @@ shop_bill_breakdown AS (
         SUM(bi.quantity) AS shop_items,
         SUM(bi.subtotal) AS shop_subtotal,
         CASE 
+            WHEN vb.bill_subtotal > 0 THEN 
+                SUM(bi.subtotal) - ((SUM(bi.subtotal) / vb.bill_subtotal) * vb.bill_discount)
+            ELSE SUM(bi.subtotal)
+        END AS shop_net_revenue,
+        CASE 
             WHEN vb.bill_subtotal > 0 THEN (SUM(bi.subtotal) / vb.bill_subtotal) * vb.bill_cash
             ELSE 0 
         END AS shop_cash,
@@ -680,7 +686,7 @@ shop_bill_breakdown AS (
     FROM valid_bills vb
     JOIN public.bill_items bi ON bi.bill_id = vb.bill_id
     JOIN public.shops s ON s.id = bi.shop_id
-    GROUP BY vb.sale_date, vb.bill_id, vb.bill_subtotal, vb.bill_cash, vb.bill_upi, bi.shop_id, s.name, s.code, s.display_order
+    GROUP BY vb.sale_date, vb.bill_id, vb.bill_subtotal, vb.bill_discount, vb.bill_cash, vb.bill_upi, bi.shop_id, s.name, s.code, s.display_order
 )
 SELECT 
     sbb.sale_date,
@@ -690,7 +696,7 @@ SELECT
     sbb.display_order,
     COUNT(DISTINCT sbb.bill_id) AS bill_count,
     SUM(sbb.shop_items) AS total_items_sold,
-    ROUND(SUM(sbb.shop_subtotal), 2) AS total_revenue,
+    ROUND(SUM(sbb.shop_net_revenue), 2) AS total_revenue,
     ROUND(SUM(sbb.shop_cash), 2) AS cash_amount,
     ROUND(SUM(sbb.shop_upi), 2) AS upi_amount,
     0.00::numeric AS card_amount,

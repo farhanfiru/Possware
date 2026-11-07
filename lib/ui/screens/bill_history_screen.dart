@@ -162,11 +162,21 @@ class _BillHistoryScreenState extends State<BillHistoryScreen> {
         totalDue += (bill.totalAmount - bill.paidAmount);
       }
 
-      // Shop item breakdowns
+      // Shop item breakdowns (proportional discount deduction)
       final Set<String> shopsInThisBill = {};
+      final bSubtotal = bill.subtotal > 0
+          ? bill.subtotal
+          : bill.items.fold(0.0, (sum, it) => sum + it.subtotal);
+      final bDiscount = bill.discount;
+
       for (final item in bill.items) {
         final sName = ShopRegistry.resolve(item.shopId, item.shopName);
-        shopSalesMap[sName] = (shopSalesMap[sName] ?? 0.0) + item.subtotal;
+        double netSubtotal = item.subtotal;
+        if (bDiscount > 0 && bSubtotal > 0) {
+          final itemDiscount = (item.subtotal / bSubtotal) * bDiscount;
+          netSubtotal = (item.subtotal - itemDiscount).clamp(0.0, double.infinity);
+        }
+        shopSalesMap[sName] = (shopSalesMap[sName] ?? 0.0) + netSubtotal;
         shopItemCountMap[sName] = (shopItemCountMap[sName] ?? 0) + item.quantity;
         shopsInThisBill.add(sName);
       }

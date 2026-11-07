@@ -463,15 +463,57 @@ class CartSummaryPanel extends StatelessWidget {
             ),
             if (pos.discount > 0) ...[
               const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Discount', style: TextStyle(color: Colors.green, fontSize: 13)),
-                  Text(
-                    '- ${Formatters.currency(pos.discount)}',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Colors.green),
+              InkWell(
+                onTap: () => _showDiscountDialog(context, pos),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: const [
+                          Text('Discount', style: TextStyle(color: Colors.green, fontSize: 13, fontWeight: FontWeight.w600)),
+                          SizedBox(width: 4),
+                          Icon(Icons.edit_rounded, size: 13, color: Colors.green),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '- ${Formatters.currency(pos.discount)}',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: Colors.green),
+                          ),
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => pos.setDiscount(0.0),
+                            child: const Icon(Icons.close_rounded, size: 15, color: Colors.red),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              ),
+            ] else if (pos.cart.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Align(
+                alignment: Alignment.centerRight,
+                child: InkWell(
+                  onTap: () => _showDiscountDialog(context, pos),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(Icons.local_offer_outlined, size: 13, color: AppTheme.primary),
+                        SizedBox(width: 4),
+                        Text('Add Discount', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
             if (pos.tax > 0) ...[
@@ -1307,6 +1349,141 @@ class CartSummaryPanel extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDiscountDialog(BuildContext context, PosProvider pos) async {
+    final subtotal = pos.subtotal;
+    if (subtotal <= 0) return;
+
+    final remainder10 = subtotal % 10;
+    final remainder5 = subtotal % 5;
+    final roundTo10Discount = remainder10 > 0 ? remainder10 : 0.0;
+    final roundTo5Discount = remainder5 > 0 ? remainder5 : 0.0;
+
+    final controller = TextEditingController(
+      text: pos.discount > 0
+          ? (pos.discount.truncateToDouble() == pos.discount
+              ? pos.discount.toInt().toString()
+              : pos.discount.toStringAsFixed(2))
+          : '',
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: const [
+            Icon(Icons.local_offer_rounded, color: Colors.green, size: 22),
+            SizedBox(width: 8),
+            Text('Bill Discount', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Subtotal: ${Formatters.currency(subtotal)}',
+                style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 12),
+              if (roundTo10Discount > 0 || roundTo5Discount > 0) ...[
+                const Text('Quick Round-off:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (roundTo10Discount > 0)
+                      ActionChip(
+                        backgroundColor: Colors.green.shade50,
+                        side: BorderSide(color: Colors.green.shade300),
+                        label: Text(
+                          'Round to ₹${(subtotal - roundTo10Discount).toStringAsFixed(0)} (-₹${roundTo10Discount.toStringAsFixed(0)})',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.green.shade800),
+                        ),
+                        onPressed: () {
+                          controller.text = roundTo10Discount.toStringAsFixed(0);
+                        },
+                      ),
+                    if (roundTo5Discount > 0 && roundTo5Discount != roundTo10Discount)
+                      ActionChip(
+                        backgroundColor: Colors.green.shade50,
+                        side: BorderSide(color: Colors.green.shade300),
+                        label: Text(
+                          'Round to ₹${(subtotal - roundTo5Discount).toStringAsFixed(0)} (-₹${roundTo5Discount.toStringAsFixed(0)})',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.green.shade800),
+                        ),
+                        onPressed: () {
+                          controller.text = roundTo5Discount.toStringAsFixed(0);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              const Text('Quick Presets:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [5, 10, 20, 50, 100].where((p) => p < subtotal).map((amt) {
+                  return ActionChip(
+                    label: Text('₹$amt', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    onPressed: () => controller.text = '$amt',
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  prefixText: '₹ ',
+                  labelText: 'Custom Discount Amount',
+                  hintText: 'Enter discount',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () => controller.clear(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (pos.discount > 0)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              onPressed: () {
+                pos.setDiscount(0.0);
+                Navigator.pop(ctx);
+              },
+              child: const Text('Remove Discount'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.green.shade700,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              final val = double.tryParse(controller.text.trim()) ?? 0.0;
+              pos.setDiscount(val.clamp(0.0, subtotal));
+              Navigator.pop(ctx);
+            },
+            child: const Text('Apply'),
           ),
         ],
       ),

@@ -394,6 +394,28 @@ class BillReceiptDialog extends StatelessWidget {
                           );
                         }(),
 
+                        // Discount breakdown if present
+                        if (bill.discount > 0) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Subtotal:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                              Text(Formatters.currency(bill.subtotal),
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Discount:', style: TextStyle(fontSize: 12, color: Colors.green, fontWeight: FontWeight.w600)),
+                              Text('- ${Formatters.currency(bill.discount)}',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green)),
+                            ],
+                          ),
+                        ],
+
                         // Extra charges (Parcel only if present)
                         if (bill.parcelCharge > 0) ...[
                           const SizedBox(height: 4),
