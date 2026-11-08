@@ -9,6 +9,16 @@ extension PosProviderBilling on PosProvider {
       return;
     }
 
+    // Instant offline display: if offline, immediately load from local disk with 0ms latency
+    if (!OfflineSyncService().isOnline) {
+      final localBills = LocalStorageService().getBills();
+      if (localBills.isNotEmpty || _recentBills.isEmpty) {
+        _recentBills = localBills;
+        notify();
+      }
+      return;
+    }
+
     try {
       final cutoff = PosProvider.computeBusinessDayCutoff();
       final bizDateStr =
@@ -38,8 +48,20 @@ extension PosProviderBilling on PosProvider {
 
       // Retain active pending offline bills and local unpaid bills awaiting settlement
       final pendingOfflineBillIds = OfflineSyncService().queue
-          .where((q) => q['action'] == 'CLOSE_ORDER' || q['action'] == 'RECORD_PAYMENT')
-          .map((q) => (q['payload']['bill_id'] ?? (q['payload']['bill'] as Map?)?['id']) as String?)
+          .where((q) => q['action'] == 'CLOSE_ORDER' || q['action'] == 'RECORD_PAYMENT' || q['action'] == 'SAVE_BILL')
+          .map((q) {
+            final p = q['payload'] as Map<String, dynamic>?;
+            return (p?['bill_id'] ?? (p?['bill'] as Map?)?['id'] ?? (p?['full_bill'] as Map?)?['id']) as String?;
+          })
+          .whereType<String>()
+          .toSet();
+
+      final pendingOfflineOrderIds = OfflineSyncService().queue
+          .where((q) => q['action'] == 'CLOSE_ORDER' || q['action'] == 'RECORD_PAYMENT' || q['action'] == 'SAVE_ORDER')
+          .map((q) {
+            final p = q['payload'] as Map<String, dynamic>?;
+            return (p?['order_id'] ?? (p?['bill'] as Map?)?['order_id'] ?? (p?['order'] as Map?)?['id']) as String?;
+          })
           .whereType<String>()
           .toSet();
 
@@ -115,7 +137,9 @@ extension PosProviderBilling on PosProvider {
       for (final lb in localBills) {
         final matchesRemote = remoteBills.any((r) => r.id == lb.id || (r.orderId.isNotEmpty && r.orderId == lb.orderId));
         if (!matchesRemote && !lb.isCancelled) {
-          if (lb.isUnpaid || lb.isPartiallyPaid || pendingOfflineBillIds.contains(lb.id)) {
+          final isPending = pendingOfflineBillIds.contains(lb.id) ||
+              (lb.orderId.isNotEmpty && pendingOfflineOrderIds.contains(lb.orderId));
+          if (lb.isUnpaid || lb.isPartiallyPaid || lb.remainingAmount > 0 || isPending) {
             remoteBills.add(lb);
           }
         }
@@ -124,7 +148,7 @@ extension PosProviderBilling on PosProvider {
       // Also ensure any in-memory active unpaid bills are preserved
       for (final mb in _recentBills) {
         final matchesRemote = remoteBills.any((r) => r.id == mb.id || (r.orderId.isNotEmpty && r.orderId == mb.orderId));
-        if (!matchesRemote && !mb.isCancelled && (mb.isUnpaid || mb.isPartiallyPaid)) {
+        if (!matchesRemote && !mb.isCancelled && (mb.isUnpaid || mb.isPartiallyPaid || mb.remainingAmount > 0)) {
           remoteBills.add(mb);
         }
       }
@@ -136,8 +160,9 @@ extension PosProviderBilling on PosProvider {
     } catch (e) {
       debugPrint('[PosProvider] loadRecentBills offline/error: $e');
       OfflineSyncService().markOffline();
-      if (_recentBills.isEmpty) {
-        _recentBills = LocalStorageService().getBills();
+      final localBills = LocalStorageService().getBills();
+      if (localBills.isNotEmpty || _recentBills.isEmpty) {
+        _recentBills = localBills;
         notify();
       }
     }

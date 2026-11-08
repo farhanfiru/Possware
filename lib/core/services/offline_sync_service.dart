@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:cfc_pos/core/services/local_storage_service.dart';
+import 'package:cfc_pos/core/utils/uuid_util.dart';
 import 'package:cfc_pos/data/models/bill.dart';
 
 /// OfflineSyncService manages the resilient, multi-day background sync queue.
@@ -832,16 +833,31 @@ class OfflineSyncService extends ChangeNotifier {
           await client.from('bills').upsert(billData, onConflict: 'id');
         } catch (e) {
           final errStr = e.toString().toLowerCase();
-          if (errStr.contains('bills_bill_number_business_date_key') ||
+          if (errStr.contains('bills_order_id_key')) {
+            // Bill already exists for this order in Supabase: adopt its id and update it
+            try {
+              final existingBillByOrder = await client
+                  .from('bills')
+                  .select('id, bill_number')
+                  .eq('order_id', billData['order_id'])
+                  .maybeSingle();
+              if (existingBillByOrder != null) {
+                billData['id'] = existingBillByOrder['id'];
+                billData['bill_number'] = existingBillByOrder['bill_number'];
+                await client.from('bills').upsert(billData, onConflict: 'id');
+              }
+            } catch (_) {}
+          } else if (errStr.contains('bills_bill_number_business_date_key') ||
               errStr.contains('duplicate key value violates unique constraint') ||
               errStr.contains('bills_bill_number_key')) {
             // Find highest bill number for this business date and assign next sequential
             final bDate = billData['business_date'] ?? billData['created_at']?.toString().split('T').first;
             try {
+              final cutoffIso = DateTime(cutoffDate.year, cutoffDate.month, cutoffDate.day, 3).toUtc().toIso8601String();
               final existingBills = await client
                   .from('bills')
                   .select('bill_number')
-                  .eq('business_date', bDate);
+                  .or('business_date.eq.$bDate,created_at.gte.$cutoffIso');
               int maxN = 0;
               for (final row in (existingBills as List)) {
                 final bStr = row['bill_number']?.toString() ?? '';
@@ -880,20 +896,27 @@ class OfflineSyncService extends ChangeNotifier {
         final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
         for (final bi in billItems) {
           final m = Map<String, dynamic>.from(bi);
-          m.remove('shop_name');
           final pid = m['product_id']?.toString().trim();
-          if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM') || !uuidRegex.hasMatch(pid)) {
-            m['product_id'] = null;
-          }
+          final validPid = (pid != null && pid.isNotEmpty && !pid.startsWith('CUSTOM') && uuidRegex.hasMatch(pid))
+              ? pid
+              : null;
           final sid = m['shop_id']?.toString().trim();
-          if (sid == null || sid.length < 10) {
-            m['shop_id'] = '11111111-1111-1111-1111-111111111101';
-          }
+          final validSid = (sid != null && sid.length >= 10) ? sid : '11111111-1111-1111-1111-111111111101';
+          final cleanItem = <String, dynamic>{
+            'id': m['id'] ?? UuidUtil.newUuid(),
+            'bill_id': billId,
+            'shop_id': validSid,
+            'product_id': validPid,
+            'product_name': m['product_name'] ?? 'Item',
+            'quantity': (m['quantity'] as num?)?.toInt() ?? 1,
+            'unit_price': (m['unit_price'] as num?)?.toDouble() ?? 0.0,
+            'subtotal': (m['subtotal'] as num?)?.toDouble() ?? 0.0,
+          };
           try {
-            await client.from('bill_items').upsert(m, onConflict: 'id');
+            await client.from('bill_items').upsert(cleanItem, onConflict: 'id');
           } catch (_) {
             try {
-              await client.from('bill_items').insert(m);
+              await client.from('bill_items').insert(cleanItem);
             } catch (_) {}
           }
         }
@@ -1003,16 +1026,22 @@ class OfflineSyncService extends ChangeNotifier {
           final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
           final itemsList = (payload['bill_items'] as List).map((i) {
             final m = Map<String, dynamic>.from(i as Map);
-            m.remove('shop_name');
             final pid = m['product_id']?.toString().trim();
-            if (pid == null || pid.isEmpty || pid.startsWith('CUSTOM') || !uuidRegex.hasMatch(pid)) {
-              m['product_id'] = null;
-            }
+            final validPid = (pid != null && pid.isNotEmpty && !pid.startsWith('CUSTOM') && uuidRegex.hasMatch(pid))
+                ? pid
+                : null;
             final sid = m['shop_id']?.toString().trim();
-            if (sid == null || sid.length < 10) {
-              m['shop_id'] = '11111111-1111-1111-1111-111111111101';
-            }
-            return m;
+            final validSid = (sid != null && sid.length >= 10) ? sid : '11111111-1111-1111-1111-111111111101';
+            return <String, dynamic>{
+              'id': m['id'] ?? UuidUtil.newUuid(),
+              'bill_id': billId,
+              'shop_id': validSid,
+              'product_id': validPid,
+              'product_name': m['product_name'] ?? 'Item',
+              'quantity': (m['quantity'] as num?)?.toInt() ?? 1,
+              'unit_price': (m['unit_price'] as num?)?.toDouble() ?? 0.0,
+              'subtotal': (m['subtotal'] as num?)?.toDouble() ?? 0.0,
+            };
           }).toList();
           if (itemsList.isNotEmpty) {
             try {

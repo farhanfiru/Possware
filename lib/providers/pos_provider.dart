@@ -1336,6 +1336,10 @@ class PosProvider extends ChangeNotifier {
           }
         }
 
+        final cutoff = computeBusinessDayCutoff(now);
+        final bizDateStr =
+            '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
+
         finalBill = Bill(
           id: billId,
           billNumber: bNum,
@@ -1348,6 +1352,7 @@ class PosProvider extends ChangeNotifier {
           parcelCharge: effectiveParcelCharge,
           totalAmount: order.totalAmount,
           paidAmount: 0.0,
+          businessDate: bizDateStr,
           currentVersion: 1,
           status: 'PRINTED',
           paymentMethod: 'PENDING',
