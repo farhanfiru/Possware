@@ -170,6 +170,7 @@ class OfflineSyncService extends ChangeNotifier {
       if (lastDate != dateStr) {
         seq = 0;
         await prefs.setString('cfc_offline_order_date', dateStr);
+        await prefs.setInt(_prefOrderSeqKey, 0);
       }
 
       // 1. Check highest order number in local storage active orders
@@ -444,7 +445,15 @@ class OfflineSyncService extends ChangeNotifier {
         final dd = bizDate.day.toString().padLeft(2, '0');
         return '${bizDate.year}-$mm-$dd';
       }();
-      await prefs.setString('cfc_offline_bill_day_key', dateKey);
+
+      final lastDate = prefs.getString('cfc_offline_bill_day_key');
+      if (lastDate != dateKey) {
+        // Date rollover: reset sequence floor to today's initial sequence
+        await prefs.setString('cfc_offline_bill_day_key', dateKey);
+        await prefs.setInt(_prefBillSeqKey, sequence);
+        return;
+      }
+
       final current = prefs.getInt(_prefBillSeqKey) ?? 0;
       if (sequence > current) {
         await prefs.setInt(_prefBillSeqKey, sequence);

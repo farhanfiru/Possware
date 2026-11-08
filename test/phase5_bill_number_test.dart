@@ -44,4 +44,19 @@ void main() {
     final nextSeq = int.parse(nextNum.split('-')[1]);
     expect(nextSeq, equals(16));
   });
+
+  test('Day rollover resets sequence counter to 1 and does not carry over yesterday sequence', () async {
+    final service = OfflineSyncService();
+    final prefs = await SharedPreferences.getInstance();
+
+    // Yesterday ended at bill 113
+    await prefs.setString('cfc_offline_bill_day_key', '2026-11-07');
+    await prefs.setInt('cfc_offline_bill_seq', 113);
+
+    // Today is 2026-11-08. Committing sequence 1 for today must reset prefs sequence to 1
+    await service.commitBillSequence(1, '2026-11-08');
+
+    expect(prefs.getString('cfc_offline_bill_day_key'), equals('2026-11-08'));
+    expect(prefs.getInt('cfc_offline_bill_seq'), equals(1));
+  });
 }
