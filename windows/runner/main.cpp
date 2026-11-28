@@ -2,14 +2,25 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 #include <shobjidl.h>
+#include <string>
 
 #include "flutter_window.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  // Explicitly set AppUserModelID so Windows taskbar pins and renders the custom icon correctly
-  ::SetCurrentProcessExplicitAppUserModelID(L"POSWare.POS.App");
+  // Determine if this executable is the Delivery Companion App or the Main POS
+  wchar_t exePath[MAX_PATH];
+  GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+  std::wstring exeStr(exePath);
+  bool isDelivery = (exeStr.find(L"Delivery") != std::wstring::npos ||
+                     exeStr.find(L"delivery") != std::wstring::npos);
+
+  const wchar_t* appTitle = isDelivery ? L"POSWare Delivery" : L"POSWare POS";
+  const wchar_t* appId = isDelivery ? L"POSWare.Delivery.App" : L"POSWare.POS.App";
+
+  // Explicitly set AppUserModelID so Windows taskbar isolates and pins each app separately
+  ::SetCurrentProcessExplicitAppUserModelID(appId);
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
@@ -31,7 +42,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"POSWare POS", origin, size)) {
+  if (!window.Create(appTitle, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
