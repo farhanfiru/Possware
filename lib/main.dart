@@ -78,6 +78,11 @@ Future<void> main() async {
       url: SupabaseConfig.supabaseUrl,
       // ignore: deprecated_member_use
       anonKey: SupabaseConfig.supabaseAnonKey,
+      authOptions: FlutterAuthClientOptions(
+        localStorage: SharedPreferencesLocalStorage(
+          persistSessionKey: 'supabase.pos_app.auth.token',
+        ),
+      ),
     ).timeout(const Duration(seconds: 4));
     isSupabaseReady = true;
   } catch (e) {

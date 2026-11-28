@@ -20,12 +20,17 @@ Future<void> main() async {
     debugPrint('[DeliveryApp] LocalStorageService init warning: $e');
   }
 
-  // 2. Initialize Supabase Client
+  // 2. Initialize Supabase Client with isolated delivery app session storage
   try {
     await Supabase.initialize(
       url: SupabaseConfig.supabaseUrl,
       // ignore: deprecated_member_use
       anonKey: SupabaseConfig.supabaseAnonKey,
+      authOptions: FlutterAuthClientOptions(
+        localStorage: SharedPreferencesLocalStorage(
+          persistSessionKey: 'supabase.delivery_app.auth.token',
+        ),
+      ),
     ).timeout(const Duration(seconds: 4));
   } catch (e) {
     debugPrint('[DeliveryApp] Supabase initialize warning: $e');
