@@ -39,7 +39,7 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
         final isMobile = constraints.maxWidth < 768;
 
         return Scaffold(
-          backgroundColor: AppTheme.background,
+          backgroundColor: const Color(0xFFF1F5F9), // Slate-100 canvas for high card contrast
           body: Padding(
             padding: EdgeInsets.all(isMobile ? 12 : 20),
             child: Column(
@@ -330,7 +330,7 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.only(top: 4, bottom: 40),
               itemCount: bills.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 12),
+              separatorBuilder: (context, index) => const SizedBox(height: 16),
               itemBuilder: (context, index) {
                 final bill = bills[index];
                 return _buildBillCard(context, pos, auth, bill, isMobile);
@@ -376,87 +376,119 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.cardBorder, width: 1),
-        boxShadow: AppTheme.shadowCard,
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: bill.isPaid ? const Color(0xFFA7F3D0) : const Color(0xFFCBD5E1),
+          width: 1.4,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0C0F172A),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+          BoxShadow(
+            color: Color(0x040F172A),
+            blurRadius: 2,
+            offset: Offset(0, 1),
+          ),
+        ],
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Row 1: Bill #, Revision badge, Status Badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    'Bill #${bill.displayBillNumber}',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  if (bill.hasDifferentOrderNumber) ...[
-                    const SizedBox(width: 8),
+          // Header Bar (Visually sets this bill apart as its own distinct ticket)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: bill.isPaid ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
+              border: const Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1.2)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
                     Text(
-                      '(Order #${bill.displayOrderNumber})',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                  if (bill.currentVersion > 1) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.amber.shade300, width: 0.8),
-                      ),
-                      child: Text(
-                        'Rev ${bill.currentVersion}',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade900),
+                      'Bill #${bill.displayBillNumber}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                        letterSpacing: -0.2,
                       ),
                     ),
+                    if (bill.hasDifferentOrderNumber) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '(Order #${bill.displayOrderNumber})',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    if (bill.currentVersion > 1) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.amber.shade300, width: 0.8),
+                        ),
+                        child: Text(
+                          'Rev ${bill.currentVersion}',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade900),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    InkWell(
+                      onTap: () {
+                        showDialog(
+                          context: context,
+                          builder: (_) => BillReceiptDialog(bill: bill),
+                        );
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4.0),
+                        child: Icon(Icons.receipt_long_rounded, size: 16, color: Colors.blueGrey.shade400),
+                      ),
+                    ),
                   ],
-                  const SizedBox(width: 6),
-                  InkWell(
-                    onTap: () {
-                      showDialog(
-                        context: context,
-                        builder: (_) => BillReceiptDialog(bill: bill),
-                      );
-                    },
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4.0),
-                      child: Icon(Icons.receipt_long_rounded, size: 16, color: Colors.blueGrey.shade400),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: statusBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: bill.isPaid ? const Color(0xFF86EFAC) : Colors.orange.shade200,
+                      width: 0.8,
                     ),
                   ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusBg,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: statusText,
-                    letterSpacing: 0.3,
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: statusText,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 6),
+
+          // Bill Body
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
 
           // Row 2: Table (if Dine In), Order Type, Created Time
           Row(
@@ -717,7 +749,10 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
           ],
         ],
       ),
-    );
+    ),
+  ],
+),
+);
   }
 
   Widget _buildPrintBillButton(BuildContext context, Bill bill, bool isPrinting) {

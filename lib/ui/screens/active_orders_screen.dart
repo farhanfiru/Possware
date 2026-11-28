@@ -73,7 +73,7 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
         final isMobile = constraints.maxWidth < 600;
 
         return Scaffold(
-          backgroundColor: AppTheme.background,
+          backgroundColor: const Color(0xFFF1F5F9), // Slate-100 canvas for crisp card pop
           body: Padding(
             padding: EdgeInsets.all(isMobile ? 14 : 22),
             child: Column(
@@ -193,7 +193,7 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                             physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                             padding: const EdgeInsets.only(top: 4, bottom: 40),
                             itemCount: activeOrders.length,
-                            separatorBuilder: (context, index) => const SizedBox(height: 10),
+                            separatorBuilder: (context, index) => const SizedBox(height: 16),
                             itemBuilder: (context, index) {
                               final order = activeOrders[index];
                               return _buildOrderCard(context, pos, order, isMobile);
@@ -261,222 +261,236 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x0E000000), width: 0.8),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.4),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x05000000),
-            blurRadius: 4,
-            offset: Offset(0, 1),
+            color: Color(0x0C0F172A),
+            blurRadius: 8,
+            offset: Offset(0, 3),
           ),
           BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 16,
-            offset: Offset(0, 5),
+            color: Color(0x040F172A),
+            blurRadius: 2,
+            offset: Offset(0, 1),
           ),
         ],
       ),
-      padding: EdgeInsets.all(isMobile ? 14 : 18),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Order Header Row
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryLight,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.receipt_rounded, color: AppTheme.primary, size: 20),
+          // Order Header Strip (Distinct visual banner separating this order from others)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: isMobile ? 14 : 16, vertical: 10),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1.2)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              displayTag,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textPrimary),
-                            ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryLight,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                  child: const Icon(Icons.receipt_long_rounded, color: Color(0xFF0F172A), size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            displayTag,
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFF0F172A), letterSpacing: -0.2),
                           ),
-                          child: Text(
-                            order.orderType.displayName.toUpperCase(),
-                            style: const TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              color: AppTheme.primary,
-                            ),
-                          ),
-                        ),
-                        if (order.orderType == OrderType.parcel && order.parcelCharge > 0) ...[
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: AppTheme.orderParcel.withAlpha(25),
+                              color: Colors.white,
                               borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: AppTheme.orderParcel.withAlpha(90), width: 0.8),
+                              border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
                             ),
                             child: Text(
-                              '+ ₹${order.parcelCharge.toStringAsFixed(0)} Pack',
+                              order.orderType.displayName.toUpperCase(),
                               style: const TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.orderParcel,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF334155),
                               ),
                             ),
                           ),
-                        ],
-                        if (tableName != null) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.brown.shade50,
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: Colors.brown.shade200, width: 0.8),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.table_restaurant_rounded, size: 11, color: Colors.brown.shade800),
-                                const SizedBox(width: 3),
-                                Text(
-                                  tableName.toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.brown.shade800,
-                                  ),
+                          if (order.orderType == OrderType.parcel && order.parcelCharge > 0) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppTheme.orderParcel.withAlpha(25),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: AppTheme.orderParcel.withAlpha(90), width: 0.8),
+                              ),
+                              child: Text(
+                                '+ ₹${order.parcelCharge.toStringAsFixed(0)} Pack',
+                                style: const TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.orderParcel,
                                 ),
-                              ],
+                              ),
+                            ),
+                          ],
+                          if (tableName != null) ...[
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.brown.shade50,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: Colors.brown.shade200, width: 0.8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.table_restaurant_rounded, size: 11, color: Colors.brown.shade800),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    tableName.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.brown.shade800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        Formatters.formatDateTime(order.createdAt),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  Formatters.currency(
+                    order.totalAmount > 0
+                        ? order.totalAmount
+                        : order.items.fold<double>(0.0, (sum, i) => sum + i.subtotal),
+                  ),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Order Body
+          Padding(
+            padding: EdgeInsets.all(isMobile ? 14 : 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Metadata: Table & Customer info
+                if (tableName != null || order.customerName != null) ...[
+                  Row(
+                    children: [
+                      if (tableName != null) ...[
+                        Icon(Icons.table_restaurant_rounded, size: 14, color: Colors.brown.shade700),
+                        const SizedBox(width: 4),
+                        Text(
+                          tableName,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.brown.shade900),
+                        ),
+                        if (order.customerName != null) ...[
+                          const SizedBox(width: 8),
+                          const Text('•', style: TextStyle(color: AppTheme.textSecondary)),
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                      if (order.customerName != null) ...[
+                        const Icon(Icons.person_outline, size: 14, color: AppTheme.textSecondary),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            '${order.customerName} (${order.customerPhone ?? 'N/A'})',
+                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
+
+                // Items summary chips categorized by shop with styled shop badge
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 5,
+                  children: order.items.map((item) {
+                    final shopName = ShopRegistry.resolve(item.shopId, item.shopName);
+                    final shopColors = ShopRegistry.getShopColors(shopName);
+
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: shopColors.bg,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: shopColors.border, width: 0.8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '[$shopName]',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: shopColors.text,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${item.productName} × ${item.quantity}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textPrimary,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      Formatters.formatDateTime(order.createdAt),
-                      style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                    ),
-                  ],
+                      ),
+                    );
+                  }).toList(),
                 ),
-              ),
-              Text(
-                Formatters.currency(
-                  order.totalAmount > 0
-                      ? order.totalAmount
-                      : order.items.fold<double>(0.0, (sum, i) => sum + i.subtotal),
-                ),
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primary,
-                ),
-              ),
-            ],
-          ),
 
-          // Metadata: Table & Customer info
-          if (tableName != null || order.customerName != null) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                if (tableName != null) ...[
-                  Icon(Icons.table_restaurant_rounded, size: 14, color: Colors.brown.shade700),
-                  const SizedBox(width: 4),
-                  Text(
-                    tableName,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.brown.shade900),
-                  ),
-                  if (order.customerName != null) ...[
-                    const SizedBox(width: 8),
-                    const Text('•', style: TextStyle(color: AppTheme.textSecondary)),
-                    const SizedBox(width: 8),
-                  ],
-                ],
-                if (order.customerName != null) ...[
-                  const Icon(Icons.person_outline, size: 14, color: AppTheme.textSecondary),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      '${order.customerName} (${order.customerPhone ?? 'N/A'})',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
+                const SizedBox(height: 12),
+                const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                const SizedBox(height: 10),
 
-          // Items summary chips categorized by shop with styled shop badge
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 5,
-            children: order.items.map((item) {
-              final shopName = ShopRegistry.resolve(item.shopId, item.shopName);
-              final shopColors = ShopRegistry.getShopColors(shopName);
-
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                decoration: BoxDecoration(
-                  color: shopColors.bg,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: shopColors.border, width: 0.8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                // Action Buttons: CANCEL ORDER (Red) | EDIT ORDER | CLOSE ORDER
+                Row(
                   children: [
-                    Text(
-                      '[$shopName]',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: shopColors.text,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${item.productName} × ${item.quantity}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList(),
-          ),
-
-          const SizedBox(height: 12),
-          const Divider(height: 1),
-          const SizedBox(height: 10),
-
-          // Action Buttons: CANCEL ORDER (Red) | EDIT ORDER | CLOSE ORDER
-          Row(
-            children: [
               // 1. CANCEL ORDER (Red)
               Expanded(
                 child: OutlinedButton.icon(
@@ -645,6 +659,9 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
           ),
         ],
       ),
-    );
+    ),
+  ],
+),
+);
   }
 }
