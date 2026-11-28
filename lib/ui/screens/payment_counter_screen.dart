@@ -636,49 +636,9 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
             ),
             if (!bill.isPaid && !bill.isCancelled && auth.canSettleBills) ...[
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildPayButton(
-                      label: 'Cash',
-                      icon: Icons.payments_rounded,
-                      color: const Color(0xFF15803D),
-                      bgColor: const Color(0xFFF0FDF4),
-                      borderColor: const Color(0xFF86EFAC),
-                      onPressed: () => _quickPay(context, pos, bill, 'CASH'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _buildPayButton(
-                      label: 'GPay',
-                      icon: Icons.account_balance_wallet_rounded,
-                      color: const Color(0xFF0369A1),
-                      bgColor: const Color(0xFFF0F9FF),
-                      borderColor: const Color(0xFF7DD3FC),
-                      onPressed: () => _quickPay(context, pos, bill, 'GPAY'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F172A),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        elevation: 0,
-                      ),
-                      child: const Text('Split', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                      onPressed: () {
-                        showDialog(
-                          context: context,
-                          builder: (_) => PaymentDialog(bill: bill, posProvider: pos, isSplitOnly: true),
-                        );
-                      },
-                    ),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                child: _buildCollectPaymentButton(context, bill, pos),
               ),
             ],
           ] else ...[
@@ -705,44 +665,11 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
 
                 // Prominent PRINT BILL Button (Print before payment)
                 _buildPrintBillButton(context, bill, isPrinting),
-                const SizedBox(width: 12),
 
-                // Payment Options (for Unpaid bills)
+                // Collect Payment Button
                 if (!bill.isPaid && !bill.isCancelled && auth.canSettleBills) ...[
-                  _buildPayButton(
-                    label: 'Cash',
-                    icon: Icons.payments_rounded,
-                    color: const Color(0xFF15803D),
-                    bgColor: const Color(0xFFF0FDF4),
-                    borderColor: const Color(0xFF86EFAC),
-                    onPressed: () => _quickPay(context, pos, bill, 'CASH'),
-                  ),
-                  const SizedBox(width: 8),
-                  _buildPayButton(
-                    label: 'GPay',
-                    icon: Icons.account_balance_wallet_rounded,
-                    color: const Color(0xFF0369A1),
-                    bgColor: const Color(0xFFF0F9FF),
-                    borderColor: const Color(0xFF7DD3FC),
-                    onPressed: () => _quickPay(context, pos, bill, 'GPAY'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      elevation: 0,
-                    ),
-                    child: const Text('Split / Custom', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (_) => PaymentDialog(bill: bill, posProvider: pos, isSplitOnly: true),
-                      );
-                    },
-                  ),
+                  const SizedBox(width: 10),
+                  _buildCollectPaymentButton(context, bill, pos),
                 ],
               ],
             ),
@@ -753,6 +680,29 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
   ],
 ),
 );
+  }
+
+  Widget _buildCollectPaymentButton(BuildContext context, Bill bill, PosProvider pos) {
+    return ElevatedButton.icon(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        elevation: 0,
+      ),
+      icon: const Icon(Icons.payments_rounded, size: 16),
+      label: const Text(
+        'COLLECT PAYMENT',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+      ),
+      onPressed: () {
+        showDialog(
+          context: context,
+          builder: (_) => PaymentDialog(bill: bill, posProvider: pos, isSplitOnly: false),
+        );
+      },
+    );
   }
 
   Widget _buildPrintBillButton(BuildContext context, Bill bill, bool isPrinting) {
@@ -776,28 +726,6 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.3),
       ),
       onPressed: isPrinting ? null : () => _printBillReceipt(context, bill),
-    );
-  }
-
-  Widget _buildPayButton({
-    required String label,
-    required IconData icon,
-    required Color color,
-    required Color bgColor,
-    required Color borderColor,
-    required VoidCallback onPressed,
-  }) {
-    return OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(
-        foregroundColor: color,
-        side: BorderSide(color: borderColor, width: 1.2),
-        backgroundColor: bgColor,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      icon: Icon(icon, size: 15),
-      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-      onPressed: onPressed,
     );
   }
 
@@ -835,65 +763,6 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
       if (mounted) {
         setState(() => _printingBillIds.remove(bill.id));
       }
-    }
-  }
-
-  Future<void> _quickPay(BuildContext context, PosProvider pos, Bill bill, String method) async {
-    final auth = context.read<AuthProvider>();
-    if (!auth.canSettleBills) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Access restricted: You do not have permission to settle bills.')),
-        );
-      }
-      return;
-    }
-
-    final amount = bill.remainingAmount;
-    final ok = await pos.recordPayment(
-      billId: bill.id,
-      payments: [
-        {
-          'method': method,
-          'amount': amount,
-        }
-      ],
-    );
-
-    if (context.mounted && ok) {
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.clearSnackBars();
-      messenger.showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          dismissDirection: DismissDirection.horizontal,
-          showCloseIcon: true,
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          duration: const Duration(milliseconds: 2000),
-          content: Row(
-            children: [
-              Icon(
-                method == 'CASH' ? Icons.payments_rounded : Icons.account_balance_wallet_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text('Bill #${bill.displayBillNumber} paid ₹${amount.toStringAsFixed(0)} via $method'),
-              ),
-            ],
-          ),
-          backgroundColor: Colors.green.shade800,
-          action: SnackBarAction(
-            label: 'PRINT',
-            textColor: Colors.white,
-            onPressed: () {
-              messenger.hideCurrentSnackBar();
-              ReceiptPrinter.printBill(bill);
-            },
-          ),
-        ),
-      );
     }
   }
 }
