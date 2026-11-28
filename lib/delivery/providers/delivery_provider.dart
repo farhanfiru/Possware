@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../data/models/bill.dart';
-import '../data/models/delivery_order.dart';
-import '../data/models/order.dart';
-import '../core/services/notification_service.dart';
-import '../core/services/offline_sync_service.dart';
+import '../../data/models/bill.dart';
+import '../models/delivery_order.dart';
+import '../../data/models/order.dart';
+import '../../core/services/notification_service.dart';
+import '../../core/services/offline_sync_service.dart';
 
 class DeliveryProvider extends ChangeNotifier {
   final SupabaseClient _supabase = Supabase.instance.client;

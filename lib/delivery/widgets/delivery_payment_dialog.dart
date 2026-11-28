@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
-import '../../data/models/delivery_order.dart';
+import '../models/delivery_order.dart';
 import '../../providers/pos_provider.dart';
 
 class DeliveryPaymentDialog extends StatefulWidget {

@@ -6,12 +6,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../data/models/delivery_order.dart';
-import '../../../providers/auth_provider.dart';
-import '../../../providers/delivery_provider.dart';
-import '../../widgets/bill_receipt_dialog.dart';
-import '../../widgets/delivery_payment_dialog.dart';
-import '../login_screen.dart';
+import '../models/delivery_order.dart';
+import '../../providers/auth_provider.dart';
+import '../providers/delivery_provider.dart';
+import '../../ui/widgets/bill_receipt_dialog.dart';
+import '../widgets/delivery_payment_dialog.dart';
+import '../../ui/screens/login_screen.dart';
 
 class DeliveryHomeScreen extends StatefulWidget {
   const DeliveryHomeScreen({super.key});
