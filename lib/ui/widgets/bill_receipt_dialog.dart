@@ -76,6 +76,26 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
   }
 
   Widget _buildPaymentBadge(Bill bill) {
+    if (bill.isCancelled) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0xFFFECACA), width: 0.8),
+        ),
+        child: const Text(
+          'CANCELLED',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFFDC2626),
+            letterSpacing: 0.5,
+          ),
+        ),
+      );
+    }
+
     if (!bill.isPaid) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
@@ -145,6 +165,8 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
   Widget build(BuildContext context) {
     final bill = widget.bill;
     final pos = Provider.of<PosProvider?>(context, listen: false);
+    final auth = Provider.of<AuthProvider?>(context, listen: false);
+    final isAdmin = auth?.isAdmin ?? false;
 
     // Resolve split cash & gpay amounts
     double cashAmt = bill.splitCashAmount;
@@ -170,8 +192,8 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
     final isCompactHeight = isLandscape || screenHeight < 700;
 
     final dialogHeight = isLandscape
-        ? (screenHeight * 0.72).clamp(340.0, 420.0)
-        : (screenHeight * 0.72).clamp(480.0, 700.0);
+        ? (screenHeight * 0.78).clamp(360.0, 480.0)
+        : (screenHeight * 0.78).clamp(500.0, 750.0);
 
     return Dialog(
       backgroundColor: AppTheme.surface,
@@ -715,6 +737,92 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
               ),
 
               SizedBox(height: isCompactHeight ? 8 : 12),
+
+              // Admin Cancel Bill Button (Exclusively for Admins on non-cancelled bills)
+              if (isAdmin && !bill.isCancelled) ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: isCompactHeight ? 38 : 44,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                      backgroundColor: const Color(0xFFFEF2F2),
+                      side: const BorderSide(color: Color(0xFFFCA5A5), width: 1.2),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      elevation: 0,
+                    ),
+                    icon: const Icon(Icons.cancel_outlined, size: 18, color: Color(0xFFDC2626)),
+                    label: const Text(
+                      'CANCEL BILL (ADMIN)',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+                    ),
+                    onPressed: () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          title: Row(
+                            children: [
+                              const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 24),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text('Cancel Bill #${bill.displayBillNumber}?')),
+                            ],
+                          ),
+                          content: Text(
+                            'Are you sure you want to cancel this bill for ${Formatters.currency(bill.totalAmount)}?\n\n'
+                            '• This action is exclusive to administrators.\n'
+                            '• The bill amount will be voided and excluded from Daily Sales totals.\n'
+                            '• This action cannot be undone.',
+                            style: const TextStyle(fontSize: 13, height: 1.4),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Keep Bill', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFDC2626),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                elevation: 0,
+                              ),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Yes, Cancel Bill', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                      );
+
+                      if (confirm == true && context.mounted && pos != null) {
+                        final nav = Navigator.of(context);
+                        final messenger = ScaffoldMessenger.of(context);
+                        final ok = await pos.adminCancelBill(bill);
+                        if (context.mounted) {
+                          nav.pop();
+                          messenger.clearSnackBars();
+                          messenger.showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              dismissDirection: DismissDirection.horizontal,
+                              showCloseIcon: true,
+                              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              content: Text(
+                                ok
+                                    ? '✓ Bill #${bill.displayBillNumber} has been cancelled by Admin.'
+                                    : '✗ Failed to cancel bill: ${pos.errorMessage ?? "Unknown error"}',
+                              ),
+                              backgroundColor: ok ? AppTheme.cashGreen : const Color(0xFFDC2626),
+                              duration: const Duration(milliseconds: 2500),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+                SizedBox(height: isCompactHeight ? 6 : 10),
+              ],
 
               // Bottom Action Buttons: [ 🖨 Print Bill ] and [ Close ]
               Row(

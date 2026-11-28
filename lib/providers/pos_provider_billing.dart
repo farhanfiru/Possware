@@ -1459,6 +1459,93 @@ extension PosProviderBilling on PosProvider {
   }
 
   // --------------------------------------------------------------------------
+  // Admin Direct Cancellation (from Daily Sales)
+  // --------------------------------------------------------------------------
+  /// Exclusively for administrators: cancels an issued or settled bill from Daily Sales.
+  Future<bool> adminCancelBill(Bill bill, {String? reason}) async {
+    if (!_authIsAdmin) {
+      _errorMessage = 'Access denied: Only administrators can cancel bills.';
+      notify();
+      return false;
+    }
+
+    _isLoading = true;
+    _errorMessage = null;
+    notify();
+
+    try {
+      final nowUtcStr = DateTime.now().toUtc().toIso8601String();
+      final cancelledBill = bill.copyWith(
+        status: 'CANCELLED',
+        paymentStatus: 'CANCELLED',
+        paymentMethod: 'CANCELLED',
+      );
+
+      // 1. Update local storage first
+      await LocalStorageService().upsertBill(cancelledBill);
+
+      // 2. Update in-memory lists
+      final rIdx = _recentBills.indexWhere((b) => b.id == bill.id);
+      if (rIdx != -1) {
+        _recentBills[rIdx] = cancelledBill;
+      } else {
+        _recentBills.insert(0, cancelledBill);
+      }
+
+      final cIdx = _cloudBills.indexWhere((b) => b.id == bill.id);
+      if (cIdx != -1) {
+        _cloudBills[cIdx] = cancelledBill;
+      } else {
+        _cloudBills.insert(0, cancelledBill);
+      }
+
+      // 3. If there is a linked order, cancel it and release table
+      if (bill.orderId.isNotEmpty) {
+        _activeOrders.removeWhere((o) => o.id == bill.orderId);
+        LocalStorageService().markOrderTerminal(bill.orderId);
+        LocalStorageService().deleteOrder(bill.orderId);
+        syncTableOccupancyFromActiveOrders();
+        LocalStorageService().saveTables(_tables);
+      }
+
+      // 4. Update Supabase if online
+      if (OfflineSyncService().isOnline && hasSupabaseClient) {
+        try {
+          await _supabase.from('bills').update({
+            'status': 'CANCELLED',
+            'payment_status': 'CANCELLED',
+            'payment_method': 'CANCELLED',
+            'updated_at': nowUtcStr,
+          }).eq('id', bill.id);
+
+          if (bill.orderId.isNotEmpty) {
+            await _supabase.from('orders').update({
+              'status': 'CANCELLED',
+              'updated_at': nowUtcStr,
+            }).eq('id', bill.orderId);
+          }
+        } catch (supaErr) {
+          debugPrint('[PosProvider] adminCancelBill remote update error: $supaErr');
+        }
+      }
+
+      await Future.wait([
+        loadTables(),
+        loadActiveOrders(),
+        loadRecentBills(),
+      ]);
+
+      return true;
+    } catch (e) {
+      _errorMessage = 'Failed to cancel bill: $e';
+      return false;
+    } finally {
+      _isLoading = false;
+      notify();
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // KOT & Receipt Printing
   // --------------------------------------------------------------------------
   Future<void> printKot() async {
