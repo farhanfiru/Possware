@@ -101,7 +101,7 @@ class _DeliveryAuthGateState extends State<DeliveryAuthGate> {
     }
 
     final auth = context.watch<AuthProvider>();
-    if (!auth.isAuthenticated) {
+    if (!auth.isAuthenticated || (auth.profile != null && !auth.profile!.canAccessDelivery)) {
       return const LoginScreen(destinationOnSuccess: DeliveryHomeScreen());
     }
 

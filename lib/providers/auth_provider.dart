@@ -337,6 +337,7 @@ class AuthProvider extends ChangeNotifier {
     required bool isActive,
     String terminalPrefix = 'A',
     String? assignedFloor,
+    String? role,
   }) async {
     if (!isAdmin) {
       return (success: false, message: 'Only administrators can update staff.');
@@ -345,6 +346,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       final cleanTerm = terminalPrefix.trim().toUpperCase();
       final cleanFloor = assignedFloor?.trim().isEmpty == true ? null : assignedFloor?.trim();
+      final cleanRole = role?.trim().toLowerCase();
 
       dynamic res;
       try {
@@ -355,9 +357,10 @@ class AuthProvider extends ChangeNotifier {
           'p_is_active': isActive,
           'p_terminal_prefix': cleanTerm.isEmpty ? 'A' : cleanTerm,
           'p_assigned_floor': cleanFloor,
+          'p_role': cleanRole,
         });
       } catch (_) {
-        // Fallback: direct update if RPC does not yet take p_assigned_floor
+        // Fallback: direct update if RPC does not yet take p_role
         try {
           res = await _supabase.rpc('update_staff_profile', params: {
             'p_target_user_id': targetUserId,
@@ -365,16 +368,22 @@ class AuthProvider extends ChangeNotifier {
             'p_allowed_sections': allowedSections,
             'p_is_active': isActive,
             'p_terminal_prefix': cleanTerm.isEmpty ? 'A' : cleanTerm,
+            'p_assigned_floor': cleanFloor,
           });
         } catch (_) {}
 
-        await _supabase.from('profiles').update({
+        final updateData = <String, dynamic>{
           'full_name': fullName.trim(),
           'allowed_sections': allowedSections,
           'is_active': isActive,
           'terminal_prefix': cleanTerm.isEmpty ? 'A' : cleanTerm,
           'assigned_floor': cleanFloor,
-        }).eq('id', targetUserId);
+        };
+        if (cleanRole != null) {
+          updateData['role'] = cleanRole;
+        }
+
+        await _supabase.from('profiles').update(updateData).eq('id', targetUserId);
 
         return (success: true, message: 'Staff updated successfully.');
       }

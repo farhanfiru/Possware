@@ -2,7 +2,7 @@ class UserProfile {
   final String id;
   final String email;
   final String fullName;
-  final String role; // 'admin' or 'staff'
+  final String role; // 'admin', 'staff', or 'delivery'
   final List<String> allowedSections;
   final String terminalPrefix; // e.g. 'A' (Upstairs), 'B' (Downstairs)
   final String? assignedFloor; // e.g. 'First Floor', 'Second Floor', or null for All Floors
@@ -18,6 +18,7 @@ class UserProfile {
   static const String sectionPayments = 'payments';
   static const String sectionDailySales = 'daily_sales';
   static const String sectionCustomers = 'customers';
+  static const String sectionDelivery = 'delivery';
 
   // Granular Action Permissions
   static const String permissionSettleBills = 'settle_bills';
@@ -30,6 +31,7 @@ class UserProfile {
     (key: sectionPayments, label: 'Payment Counter'),
     (key: sectionDailySales, label: 'Daily Sales & Reports'),
     (key: sectionCustomers, label: 'Customers'),
+    (key: sectionDelivery, label: 'Delivery App'),
   ];
 
   const UserProfile({
@@ -48,6 +50,26 @@ class UserProfile {
 
   bool get isAdmin => role.trim().toLowerCase() == 'admin';
   bool get isStaff => role.trim().toLowerCase() == 'staff';
+  bool get isDelivery => role.trim().toLowerCase() == 'delivery';
+
+  /// Whether this user is allowed to access the Delivery App
+  bool get canAccessDelivery => isAdmin || isDelivery || canAccess(sectionDelivery);
+
+  /// Helper to check if a section key is in allowedSections
+  bool hasSection(String sectionKey) => canAccess(sectionKey);
+
+  /// Whether this user is allowed to access the Main POS App
+  bool get canAccessPos => isAdmin || (isStaff && !isDeliveryOnly);
+
+  /// True if the user is strictly a delivery rider and blocked from POS billing
+  bool get isDeliveryOnly => isDelivery || (allowedSections.length == 1 && allowedSections.contains(sectionDelivery));
+
+  /// Display string for role badge
+  String get roleDisplay {
+    if (isAdmin) return 'Admin';
+    if (isDelivery) return 'Delivery Rider';
+    return 'Staff';
+  }
 
   /// Returns true if this user can manage tables on the specified floor.
   /// Admin can always access all floors.

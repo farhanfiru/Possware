@@ -361,7 +361,9 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                               // Role Selector
                               const Text('Role', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
                               const SizedBox(height: 8),
-                              Row(
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
                                 children: [
                                   _buildRoleChip(
                                     label: 'Staff',
@@ -369,7 +371,6 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                     isSelected: selectedRole == 'staff',
                                     onTap: () => setDialogState(() => selectedRole = 'staff'),
                                   ),
-                                  const SizedBox(width: 10),
                                   _buildRoleChip(
                                     label: 'Admin',
                                     icon: Icons.admin_panel_settings_outlined,
@@ -381,11 +382,59 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                       });
                                     },
                                   ),
+                                  _buildRoleChip(
+                                    label: 'Delivery Rider',
+                                    icon: Icons.two_wheeler_rounded,
+                                    isSelected: selectedRole == 'delivery',
+                                    onTap: () {
+                                      setDialogState(() {
+                                        selectedRole = 'delivery';
+                                        selectedSections.clear();
+                                        selectedSections.add(UserProfile.sectionDelivery);
+                                      });
+                                    },
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 16),
 
-                              // Section Permissions Checklist (only relevant for staff role)
+                              // Delivery Rider Banner Notice
+                              if (selectedRole == 'delivery') ...[
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                                  ),
+                                  child: const Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(Icons.two_wheeler_rounded, color: Color(0xFF4338CA), size: 22),
+                                      SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Isolated Delivery Rider Account',
+                                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF312E81)),
+                                            ),
+                                            SizedBox(height: 3),
+                                            Text(
+                                              'This user can ONLY log into the POSWare Delivery App. Database Row-Level Security restricts them exclusively to viewing active delivery orders and settling doorstep payments.',
+                                              style: TextStyle(fontSize: 11.5, color: Color(0xFF4338CA)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+
+                              // Section Permissions Checklist (only relevant for standard staff role)
                               if (selectedRole == 'staff') ...[
                                 const Text(
                                   'Allowed Sections (Permissions)',
@@ -498,7 +547,9 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                     final auth = context.read<AuthProvider>();
                                     final sectionsToSave = selectedRole == 'admin'
                                         ? UserProfile.allSections.map((s) => s.key).toList()
-                                        : () {
+                                        : selectedRole == 'delivery'
+                                            ? [UserProfile.sectionDelivery]
+                                            : () {
                                             final s = Set<String>.from(selectedSections);
                                             if (s.contains(UserProfile.sectionPayments)) {
                                               if (allowSettlePayments) {
@@ -558,6 +609,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     final nameCtrl = TextEditingController(text: staff.fullName);
     final terminalCtrl = TextEditingController(text: staff.terminalPrefix);
     String selectedFloor = staff.assignedFloor ?? 'All Floors';
+    String selectedRole = staff.role;
     bool isActive = staff.isActive;
     final Set<String> selectedSections = Set.from(staff.allowedSections);
     bool allowSettlePayments = staff.canSettleBills;
@@ -649,69 +701,134 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                               ),
                               const SizedBox(height: 14),
 
-                              // Terminal Code
-                              const Text('Terminal Code / Bill Prefix', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 5),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    flex: 3,
-                                    child: TextFormField(
-                                      controller: terminalCtrl,
-                                      textCapitalization: TextCapitalization.characters,
-                                      maxLength: 2,
-                                      onChanged: (_) => setDialogState(() {}),
-                                      decoration: _buildDialogInputDecoration(
-                                        hintText: 'A',
-                                        helperText: 'A (Upstairs), B (Downstairs)',
-                                        prefixIcon: const Icon(Icons.tablet_mac_rounded, size: 20, color: Color(0xFF64748B)),
-                                      ),
-                                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter terminal code.' : null,
+                              if (!staff.isAdmin) ...[
+                                const Text('Role', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    _buildRoleChip(
+                                      label: 'Staff (POS)',
+                                      icon: Icons.person_outline_rounded,
+                                      isSelected: selectedRole == 'staff',
+                                      onTap: () => setDialogState(() => selectedRole = 'staff'),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    flex: 4,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text('Quick Assign:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 6,
-                                          children: ['A', 'B', 'C', 'D'].map((code) {
-                                            return _buildTerminalChip(code, terminalCtrl.text.trim().toUpperCase(), () {
-                                              terminalCtrl.text = code;
-                                              setDialogState(() {});
-                                            });
-                                          }).toList(),
-                                        ),
-                                      ],
+                                    _buildRoleChip(
+                                      label: 'Delivery Rider',
+                                      icon: Icons.two_wheeler_rounded,
+                                      isSelected: selectedRole == 'delivery',
+                                      onTap: () {
+                                        setDialogState(() {
+                                          selectedRole = 'delivery';
+                                          selectedSections.clear();
+                                          selectedSections.add(UserProfile.sectionDelivery);
+                                        });
+                                      },
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                              ],
 
-                              // Assigned Floor / Section
-                              const Text(
-                                'Assigned Floor / Section',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: ['All Floors', 'Ground Floor', 'First Floor', 'Second Floor'].map((fl) {
-                                  return _buildFloorChip(
-                                    label: fl,
-                                    isSelected: selectedFloor == fl,
-                                    onTap: () => setDialogState(() => selectedFloor = fl),
-                                  );
-                                }).toList(),
-                              ),
-                              const SizedBox(height: 16),
+                              if (selectedRole == 'delivery') ...[
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                                  ),
+                                  child: const Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(Icons.two_wheeler_rounded, color: Color(0xFF4338CA), size: 22),
+                                      SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Isolated Delivery Rider Account',
+                                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF312E81)),
+                                            ),
+                                            SizedBox(height: 3),
+                                            Text(
+                                              'This rider can only log into the POSWare Delivery App. RLS security restricts them strictly to active delivery orders and doorstep cash/UPI collection.',
+                                              style: TextStyle(fontSize: 11.5, color: Color(0xFF4338CA)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                              ] else ...[
+                                // Terminal Code
+                                const Text('Terminal Code / Bill Prefix', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                const SizedBox(height: 5),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: TextFormField(
+                                        controller: terminalCtrl,
+                                        textCapitalization: TextCapitalization.characters,
+                                        maxLength: 2,
+                                        onChanged: (_) => setDialogState(() {}),
+                                        decoration: _buildDialogInputDecoration(
+                                          hintText: 'A',
+                                          helperText: 'A (Upstairs), B (Downstairs)',
+                                          prefixIcon: const Icon(Icons.tablet_mac_rounded, size: 20, color: Color(0xFF64748B)),
+                                        ),
+                                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter terminal code.' : null,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Text('Quick Assign:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 6,
+                                            children: ['A', 'B', 'C', 'D'].map((code) {
+                                              return _buildTerminalChip(code, terminalCtrl.text.trim().toUpperCase(), () {
+                                                terminalCtrl.text = code;
+                                                setDialogState(() {});
+                                              });
+                                            }).toList(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+
+                                // Assigned Floor / Section
+                                const Text(
+                                  'Assigned Floor / Section',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: ['All Floors', 'Ground Floor', 'First Floor', 'Second Floor'].map((fl) {
+                                    return _buildFloorChip(
+                                      label: fl,
+                                      isSelected: selectedFloor == fl,
+                                      onTap: () => setDialogState(() => selectedFloor = fl),
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
 
                               // Active / Deactivated Card
                               Container(
@@ -761,7 +878,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                               ),
                               const SizedBox(height: 16),
 
-                              if (!staff.isAdmin) ...[
+                              if (!staff.isAdmin && selectedRole != 'delivery') ...[
                                 const Text(
                                   'Allowed Sections (Permissions)',
                                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
@@ -890,26 +1007,29 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                       targetUserId: staff.id,
                                       fullName: nameCtrl.text,
                                       terminalPrefix: terminalCtrl.text.trim().toUpperCase(),
-                                      assignedFloor: selectedFloor == 'All Floors' ? null : selectedFloor,
+                                      assignedFloor: selectedRole == 'delivery' ? null : (selectedFloor == 'All Floors' ? null : selectedFloor),
                                       allowedSections: staff.isAdmin
                                           ? UserProfile.allSections.map((s) => s.key).toList()
-                                          : () {
-                                              final s = Set<String>.from(selectedSections);
-                                              if (s.contains(UserProfile.sectionPayments)) {
-                                                if (allowSettlePayments) {
-                                                  s.add(UserProfile.permissionSettleBills);
-                                                  s.remove(UserProfile.permissionPaymentsReprintOnly);
-                                                } else {
-                                                  s.add(UserProfile.permissionPaymentsReprintOnly);
-                                                  s.remove(UserProfile.permissionSettleBills);
-                                                }
-                                              } else {
-                                                s.remove(UserProfile.permissionSettleBills);
-                                                s.remove(UserProfile.permissionPaymentsReprintOnly);
-                                              }
-                                              return s.toList();
-                                            }(),
+                                          : selectedRole == 'delivery'
+                                              ? [UserProfile.sectionDelivery]
+                                              : () {
+                                                  final s = Set<String>.from(selectedSections);
+                                                  if (s.contains(UserProfile.sectionPayments)) {
+                                                    if (allowSettlePayments) {
+                                                      s.add(UserProfile.permissionSettleBills);
+                                                      s.remove(UserProfile.permissionPaymentsReprintOnly);
+                                                    } else {
+                                                      s.add(UserProfile.permissionPaymentsReprintOnly);
+                                                      s.remove(UserProfile.permissionSettleBills);
+                                                    }
+                                                  } else {
+                                                    s.remove(UserProfile.permissionSettleBills);
+                                                    s.remove(UserProfile.permissionPaymentsReprintOnly);
+                                                  }
+                                                  return s.toList();
+                                                }(),
                                       isActive: isActive,
+                                      role: selectedRole,
                                     );
 
                                     if (mounted) {
@@ -1064,10 +1184,14 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                   children: [
                                     CircleAvatar(
                                       radius: 20,
-                                      backgroundColor: isAdmin ? const Color(0xFF0F172A) : AppTheme.primaryLight,
+                                      backgroundColor: isAdmin
+                                          ? const Color(0xFF0F172A)
+                                          : (staff.isDelivery ? const Color(0xFF312E81) : AppTheme.primaryLight),
                                       child: Icon(
-                                        isAdmin ? Icons.shield_rounded : Icons.person_rounded,
-                                        color: isAdmin ? Colors.white : AppTheme.primary,
+                                        isAdmin
+                                            ? Icons.shield_rounded
+                                            : (staff.isDelivery ? Icons.two_wheeler_rounded : Icons.person_rounded),
+                                        color: (isAdmin || staff.isDelivery) ? Colors.white : AppTheme.primary,
                                         size: 20,
                                       ),
                                     ),
@@ -1090,11 +1214,15 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                               Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                                 decoration: BoxDecoration(
-                                                  color: isAdmin ? const Color(0xFF0F172A) : AppTheme.primary,
+                                                  color: isAdmin
+                                                      ? const Color(0xFF0F172A)
+                                                      : (staff.isDelivery ? const Color(0xFF4338CA) : AppTheme.primary),
                                                   borderRadius: BorderRadius.circular(6),
                                                 ),
                                                 child: Text(
-                                                  isAdmin ? 'ADMIN' : 'STAFF',
+                                                  isAdmin
+                                                      ? 'ADMIN'
+                                                      : (staff.isDelivery ? 'DELIVERY RIDER' : 'STAFF'),
                                                   style: const TextStyle(
                                                     color: Colors.white,
                                                     fontSize: 10,
@@ -1103,39 +1231,65 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                                 ),
                                               ),
                                               const SizedBox(width: 6),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFF1F5F9),
-                                                  borderRadius: BorderRadius.circular(6),
-                                                  border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
-                                                ),
-                                                child: Text(
-                                                  'Terminal ${staff.terminalPrefix}',
-                                                  style: const TextStyle(
-                                                    color: Color(0xFF334155),
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w700,
+                                              if (staff.isDelivery)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFEEF2FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFC7D2FE), width: 0.8),
+                                                  ),
+                                                  child: const Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(Icons.two_wheeler_rounded, size: 11, color: Color(0xFF4338CA)),
+                                                      SizedBox(width: 4),
+                                                      Text(
+                                                        'Doorstep Partner',
+                                                        style: TextStyle(
+                                                          color: Color(0xFF4338CA),
+                                                          fontSize: 10,
+                                                          fontWeight: FontWeight.w700,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                )
+                                              else ...[
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFF1F5F9),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
+                                                  ),
+                                                  child: Text(
+                                                    'Terminal ${staff.terminalPrefix}',
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF334155),
+                                                      fontSize: 10,
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFEFF6FF),
-                                                  borderRadius: BorderRadius.circular(6),
-                                                  border: Border.all(color: const Color(0xFFBFDBFE), width: 0.8),
-                                                ),
-                                                child: Text(
-                                                  staff.assignedFloor != null ? staff.assignedFloor! : 'All Floors',
-                                                  style: const TextStyle(
-                                                    color: Color(0xFF1D4ED8),
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w700,
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFEFF6FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFBFDBFE), width: 0.8),
+                                                  ),
+                                                  child: Text(
+                                                    staff.assignedFloor != null ? staff.assignedFloor! : 'All Floors',
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF1D4ED8),
+                                                      fontSize: 10,
+                                                      fontWeight: FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
+                                              ],
                                               if (!staff.isActive) ...[
                                                 const SizedBox(width: 6),
                                                 Container(

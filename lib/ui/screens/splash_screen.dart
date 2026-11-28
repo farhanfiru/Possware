@@ -87,8 +87,20 @@ class _SplashScreenState extends State<SplashScreen>
     final hasValidSession = await auth.checkExistingSession();
 
     if (!mounted) return;
-    final Widget targetScreen = hasValidSession ? const MainLayoutScreen() : const LoginScreen();
+    Widget targetScreen;
+    if (hasValidSession) {
+      if (auth.profile != null && !auth.profile!.canAccessPos) {
+        // Restored session is a delivery rider: block POS access and redirect to login
+        await auth.signOut();
+        targetScreen = const LoginScreen();
+      } else {
+        targetScreen = const MainLayoutScreen();
+      }
+    } else {
+      targetScreen = const LoginScreen();
+    }
 
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 400),

@@ -38,6 +38,63 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     if (success && mounted) {
+      final profile = auth.profile;
+      final isDeliveryLogin = widget.destinationOnSuccess != null;
+
+      if (!isDeliveryLogin) {
+        // Logging into Main POS App: Block delivery riders from accessing POS
+        if (profile != null && !profile.canAccessPos) {
+          await auth.signOut();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Row(
+                  children: [
+                    Icon(Icons.block_rounded, color: Colors.white, size: 20),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Access Denied: Delivery Rider accounts are restricted to the POSWare Delivery App.',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                backgroundColor: Color(0xFFDC2626),
+                duration: Duration(seconds: 4),
+              ),
+            );
+          }
+          return;
+        }
+      } else {
+        // Logging into Delivery App: Block POS cashiers who lack delivery permissions
+        if (profile != null && !profile.canAccessDelivery) {
+          await auth.signOut();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Row(
+                  children: [
+                    Icon(Icons.block_rounded, color: Colors.white, size: 20),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Access Denied: This account does not have Delivery Rider permissions.',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+                backgroundColor: Color(0xFFDC2626),
+                duration: Duration(seconds: 4),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 300),
@@ -108,10 +165,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 20),
 
                         // Title & Subtitle
-                        const Text(
-                          'POSWare',
+                        Text(
+                          widget.destinationOnSuccess != null ? 'POSWare Delivery' : 'POSWare POS',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
                             color: Color(0xFF0F172A),
@@ -119,10 +176,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Sign in to access your terminal session',
+                        Text(
+                          widget.destinationOnSuccess != null
+                              ? 'Sign in to access your doorstep delivery session'
+                              : 'Sign in to access your terminal billing session',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 13,
                             color: Color(0xFF64748B),
                             fontWeight: FontWeight.w500,
