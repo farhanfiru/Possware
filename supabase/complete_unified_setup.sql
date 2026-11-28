@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
     discount NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (discount >= 0),
     tax NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (tax >= 0),
     total_amount NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (total_amount >= 0),
-    created_by UUID REFERENCES auth.users(id),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     completed_at TIMESTAMPTZ
@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS public.bills (
     business_date DATE,
     printed_at TIMESTAMPTZ,
     current_version INT NOT NULL DEFAULT 1,
-    created_by UUID REFERENCES auth.users(id),
+    created_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
@@ -862,6 +862,10 @@ BEGIN
     IF p_target_user_id = auth.uid() THEN
         RAISE EXCEPTION 'You cannot delete your own admin account.';
     END IF;
+
+    -- Explicitly nullify references in orders and bills to guarantee no FK blocks
+    UPDATE public.orders SET created_by = NULL WHERE created_by = p_target_user_id;
+    UPDATE public.bills SET created_by = NULL WHERE created_by = p_target_user_id;
 
     DELETE FROM public.profiles WHERE id = p_target_user_id;
     DELETE FROM auth.identities WHERE user_id = p_target_user_id;
