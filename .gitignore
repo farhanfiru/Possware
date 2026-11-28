@@ -6,6 +6,7 @@
 .DS_Store
 .atom/
 .build/
+release_builds/
 .buildlog/
 .history
 .svn/
@@ -31,6 +32,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+release_builds/
 /coverage/
 
 # Symbolication related
