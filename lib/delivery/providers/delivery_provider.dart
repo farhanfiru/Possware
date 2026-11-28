@@ -169,11 +169,14 @@ class DeliveryProvider extends ChangeNotifier {
       for (final order in allOrdersList) {
         if (order.status == 'CANCELLED') continue;
         final bill = billsMap[order.id];
+        // Orders must only appear in Delivery App once billed / closed by POS staff
+        if (bill == null) continue;
+
         final rawDeliveryOrder = DeliveryOrder.fromOrder(order, bill: bill);
         final deliveryOrder = rawDeliveryOrder.withResolvedShopNames(shopsLookup);
         if (deliveryOrder.isDelivered) {
           DateTime compTime = (deliveryOrder.completedAt ?? deliveryOrder.createdAt).toLocal();
-          if (bill != null && bill.isPaid) {
+          if (bill.isPaid) {
             final billTime = bill.createdAt.toLocal();
             if (billTime.isAfter(compTime)) {
               compTime = billTime;

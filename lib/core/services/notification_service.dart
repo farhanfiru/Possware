@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io' show Platform, Process;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -100,7 +102,28 @@ class NotificationService {
     );
     _newOrderController.add(event);
 
-    // 3. Trigger system status bar notification
+    // 3. Trigger native Windows toast notification
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        final cleanCust = customerName.replaceAll("'", " ").replaceAll('"', ' ');
+        final cleanNum = orderNumber.replaceAll("'", " ").replaceAll('"', ' ');
+        final psCode = '''
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+\$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+\$textNodes = \$template.GetElementsByTagName('text')
+\$textNodes.Item(0).AppendChild(\$template.CreateTextNode('POSWare Delivery - New Order')) | Out-Null
+\$textNodes.Item(1).AppendChild(\$template.CreateTextNode('Order #$cleanNum • ${cleanCust.isNotEmpty ? cleanCust : "Customer"} • Rs. ${totalAmount.toInt()}')) | Out-Null
+\$toast = [Windows.UI.Notifications.ToastNotification]::new(\$template)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show(\$toast)
+''';
+        Process.run('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCode]);
+      } catch (e) {
+        debugPrint('Windows native toast notification error: $e');
+      }
+    }
+
+    // 4. Trigger system status bar notification for mobile (Android heads-up banner & iOS)
     try {
       const androidDetails = AndroidNotificationDetails(
         'cfc_delivery_channel',

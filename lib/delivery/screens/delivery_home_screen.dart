@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/services/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../models/delivery_order.dart';
@@ -27,7 +26,6 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   String _historySearchQuery = '';
 
   late Timer _clockTimer;
-  StreamSubscription<NewOrderEvent>? _newOrderSubscription;
   DateTime _currentTime = DateTime.now();
   DateTime _lastShiftCutoff = _computeShiftCutoff(DateTime.now());
 
@@ -40,60 +38,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _newOrderSubscription = NotificationService.instance.onNewOrder.listen((event) {
-      if (mounted) {
-        final messenger = ScaffoldMessenger.of(context);
-        messenger.clearSnackBars();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(40),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.delivery_dining_rounded, color: Colors.white, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'New Order Received! 🔔',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Colors.white),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${event.displayIdentifier} • ${event.customerName.isNotEmpty ? event.customerName : "Customer"} • ₹${event.totalAmount.toInt()}',
-                        style: const TextStyle(fontSize: 12, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: AppTheme.primary,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            margin: const EdgeInsets.all(12),
-            duration: const Duration(milliseconds: 3000),
-            showCloseIcon: true,
-            action: SnackBarAction(
-              label: 'VIEW',
-              textColor: Colors.white,
-              onPressed: () {
-                messenger.hideCurrentSnackBar();
-                _switchToTab(0);
-              },
-            ),
-          ),
-        );
-      }
-    });
+    // System notifications (Windows desktop / Android heads-up) are handled natively
+    // by NotificationService without intrusive in-app bottom SnackBars.
 
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted) {
@@ -110,7 +56,6 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
 
   @override
   void dispose() {
-    _newOrderSubscription?.cancel();
     _clockTimer.cancel();
     super.dispose();
   }
@@ -344,7 +289,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F172A)),
                           )
                         : const Icon(Icons.refresh_rounded, size: 20, color: Color(0xFF0F172A)),
                     tooltip: 'Refresh Deliveries',
@@ -522,7 +467,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0F172A)),
                           )
                         : const Icon(Icons.refresh_rounded, size: 22, color: Color(0xFF0F172A)),
                     tooltip: 'Refresh Deliveries',
@@ -544,14 +489,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: () => _switchToTab(index),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(9),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7.5),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryLight : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: isSelected ? Border.all(color: AppTheme.primary, width: 1.2) : null,
+            color: isSelected ? const Color(0xFF0F172A) : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -559,31 +503,32 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               Icon(
                 icon,
                 size: 16,
-                color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                color: isSelected ? Colors.white : const Color(0xFF64748B),
               ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                  color: isSelected ? AppTheme.primary : AppTheme.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  color: isSelected ? Colors.white : const Color(0xFF0F172A),
+                  letterSpacing: -0.1,
                 ),
               ),
               if (badgeCount != null && badgeCount > 0) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                   decoration: BoxDecoration(
-                    color: AppTheme.primary,
+                    color: isSelected ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     '$badgeCount',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      color: isSelected ? Colors.white : const Color(0xFF475569),
                     ),
                   ),
                 ),
@@ -661,7 +606,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   curve: Curves.easeOutCubic,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                   decoration: BoxDecoration(
-                    color: isSelected ? AppTheme.primaryLight : Colors.transparent,
+                    color: isSelected ? const Color(0xFF0F172A) : Colors.transparent,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Stack(
@@ -674,7 +619,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         child: Icon(
                           icon,
                           size: 20,
-                          color: isSelected ? AppTheme.primary : AppTheme.textMuted,
+                          color: isSelected ? Colors.white : const Color(0xFF64748B),
                         ),
                       ),
                       if (badgeCount != null && badgeCount > 0)
@@ -684,15 +629,18 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                             decoration: BoxDecoration(
-                              color: AppTheme.primary,
+                              color: isSelected ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
                               borderRadius: BorderRadius.circular(10),
-                              boxShadow: AppTheme.shadowGlow,
                             ),
                             constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                             alignment: Alignment.center,
                             child: Text(
                               '$badgeCount',
-                              style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white),
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: isSelected ? Colors.white : const Color(0xFF475569),
+                              ),
                             ),
                           ),
                         ),
@@ -704,8 +652,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   label,
                   style: TextStyle(
                     fontSize: 10,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    color: isSelected ? AppTheme.primary : AppTheme.textSecondary,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                    color: isSelected ? const Color(0xFF0F172A) : const Color(0xFF64748B),
                     letterSpacing: 0.1,
                   ),
                 ),
@@ -756,7 +704,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
 
     return RefreshIndicator(
       onRefresh: () => provider.loadDeliveries(),
-      color: AppTheme.primary,
+      color: const Color(0xFF0F172A),
       backgroundColor: AppTheme.surface,
       child: Padding(
         padding: EdgeInsets.all(isMobile ? 12 : 20),
@@ -796,7 +744,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 decoration: InputDecoration(
                   hintText: 'Search order #, customer phone, name or address...',
                   hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppTheme.primary),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Color(0xFF64748B)),
                   suffixIcon: _activeSearchQuery.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.clear_rounded, size: 18, color: AppTheme.textMuted),
@@ -848,13 +796,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                           Container(
                             padding: const EdgeInsets.all(20),
                             decoration: const BoxDecoration(
-                              color: AppTheme.primaryLight,
+                              color: Color(0xFFF1F5F9),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
                               Icons.moped_rounded,
                               size: 44,
-                              color: AppTheme.primary,
+                              color: Color(0xFF0F172A),
                             ),
                           ),
                           const SizedBox(height: 14),
@@ -901,33 +849,25 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: () => setState(() => _activeFilter = key),
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(20),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
-            color: isSelected
-                ? AppTheme.primary
-                : (isAlert ? AppTheme.primaryLight : AppTheme.surfaceLight),
-            borderRadius: BorderRadius.circular(22),
+            color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isSelected
-                  ? AppTheme.primary
-                  : (isAlert ? AppTheme.primaryBorder : Colors.transparent),
+              color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
               width: 1,
             ),
-            boxShadow: isSelected ? AppTheme.shadowGlow : AppTheme.shadowSoft,
           ),
           child: Text(
             label,
             style: TextStyle(
               fontSize: 12,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-              color: isSelected
-                  ? Colors.white
-                  : (isAlert ? AppTheme.primary : AppTheme.textSecondary),
-              letterSpacing: 0.2,
+              fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+              color: isSelected ? Colors.white : const Color(0xFF475569),
+              letterSpacing: -0.1,
             ),
           ),
         ),
@@ -952,12 +892,12 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isPaid ? AppTheme.cashGreen.withAlpha(60) : AppTheme.cardBorder,
+          color: isPaid ? AppTheme.cashGreen.withAlpha(60) : const Color(0xFFE2E8F0),
           width: 1,
         ),
-        boxShadow: AppTheme.shadowCard,
+        boxShadow: AppTheme.shadowSoft,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -975,22 +915,22 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          color: AppTheme.textPrimary,
+                          color: Color(0xFF0F172A),
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
                       ),
                       child: const Text(
                         'DELIVERY',
-                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF475569)),
                       ),
                     ),
                   ],
@@ -1003,12 +943,12 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                     decoration: BoxDecoration(
-                      color: isPaid ? AppTheme.cashGreenBg : const Color(0xFFFEF2F2),
+                      color: isPaid ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: isPaid ? AppTheme.cashGreen.withAlpha(80) : const Color(0xFFFECACA),
+                        color: isPaid ? const Color(0xFFA7F3D0) : const Color(0xFFCBD5E1),
                         width: 0.8,
                       ),
                     ),
@@ -1016,8 +956,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       isPaid ? 'PREPAID' : 'DUE: ${Formatters.currency(toCollect)}',
                       style: TextStyle(
                         fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: isPaid ? AppTheme.cashGreen : const Color(0xFFDC2626),
+                        fontWeight: FontWeight.w800,
+                        color: isPaid ? const Color(0xFF059669) : const Color(0xFF0F172A),
                         letterSpacing: 0.2,
                       ),
                     ),
@@ -1025,7 +965,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   const SizedBox(width: 6),
                   Text(
                     Formatters.formatTime(delivery.createdAt),
-                    style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                   ),
                 ],
               ),
@@ -1035,7 +975,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
             const SizedBox(height: 2),
             Text(
               'Bill #${delivery.displayBillNumber}',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
             ),
           ],
           const SizedBox(height: 8),
@@ -1052,13 +992,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
+                        color: Color(0xFF0F172A),
                       ),
                     ),
                     if (delivery.customerPhone.isNotEmpty)
                       Text(
                         delivery.customerPhone,
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                       ),
                   ],
                 ),
@@ -1072,18 +1012,18 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                     decoration: BoxDecoration(
-                      color: AppTheme.cashGreenBg,
+                      color: const Color(0xFFECFDF5),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppTheme.cashGreen.withAlpha(80), width: 0.8),
+                      border: Border.all(color: const Color(0xFFA7F3D0), width: 0.8),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.call_rounded, size: 13, color: AppTheme.cashGreen),
+                        Icon(Icons.call_rounded, size: 13, color: Color(0xFF059669)),
                         SizedBox(width: 4),
                         Text(
                           'Call',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.cashGreen),
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
                         ),
                       ],
                     ),
@@ -1096,18 +1036,18 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
+                      color: const Color(0xFFF0FDF4),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFF16A34A), width: 0.8),
+                      border: Border.all(color: const Color(0xFFBBF7D0), width: 0.8),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.chat_rounded, size: 13, color: Color(0xFF15803D)),
+                        Icon(Icons.chat_rounded, size: 13, color: Color(0xFF16A34A)),
                         SizedBox(width: 4),
                         Text(
                           'Chat',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF16A34A)),
                         ),
                       ],
                     ),
@@ -1122,9 +1062,9 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceLight,
+              color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.surfaceBorder, width: 0.8),
+              border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1132,7 +1072,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.location_on_rounded, size: 16, color: Color(0xFFE11D48)),
+                    const Icon(Icons.location_on_rounded, size: 16, color: Color(0xFF64748B)),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -1140,7 +1080,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: AppTheme.textPrimary,
+                          color: Color(0xFF0F172A),
                           height: 1.25,
                         ),
                       ),
@@ -1155,7 +1095,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       'Note: ${delivery.deliveryNotes}',
                       style: const TextStyle(
                         fontSize: 11,
-                        color: AppTheme.textSecondary,
+                        color: Color(0xFF64748B),
                         fontStyle: FontStyle.italic,
                       ),
                     ),
@@ -1171,9 +1111,9 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                         child: Row(
                           children: [
-                            Icon(Icons.copy_rounded, size: 13, color: AppTheme.textSecondary),
+                            Icon(Icons.copy_rounded, size: 13, color: Color(0xFF64748B)),
                             SizedBox(width: 4),
-                            Text('Copy', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                            Text('Copy', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
                           ],
                         ),
                       ),
@@ -1182,17 +1122,17 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     InkWell(
                       onTap: () => _openGoogleMaps(delivery.deliveryAddress),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                         decoration: BoxDecoration(
-                          color: AppTheme.primaryLight,
+                          color: const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                          border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
                         ),
                         child: const Row(
                           children: [
-                            Icon(Icons.navigation_rounded, size: 13, color: AppTheme.primary),
+                            Icon(Icons.navigation_rounded, size: 13, color: Color(0xFF0F172A)),
                             SizedBox(width: 4),
-                            Text('Google Maps', style: TextStyle(fontSize: 11, color: AppTheme.primary, fontWeight: FontWeight.bold)),
+                            Text('Google Maps', style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.w700)),
                           ],
                         ),
                       ),
@@ -1209,9 +1149,9 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: AppTheme.surface,
+                color: Colors.white,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppTheme.surfaceBorder, width: 0.8),
+                border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1224,13 +1164,13 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: AppTheme.textSecondary,
+                          color: Color(0xFF64748B),
                           letterSpacing: 0.5,
                         ),
                       ),
                       Text(
                         '${delivery.items.length} item(s)',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
                       ),
                     ],
                   ),
@@ -1238,15 +1178,15 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   if (delivery.pickupShops.isNotEmpty) ...[
                     Container(
                       margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
+                        color: const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                        border: Border.all(color: const Color(0xFFE2E8F0), width: 0.8),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.storefront_rounded, size: 14, color: AppTheme.primary),
+                          const Icon(Icons.storefront_rounded, size: 14, color: Color(0xFF475569)),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
@@ -1254,8 +1194,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                               style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,
-                                color: AppTheme.primary,
-                                letterSpacing: 0.3,
+                                color: Color(0xFF334155),
+                                letterSpacing: 0.2,
                               ),
                             ),
                           ),
@@ -1274,12 +1214,12 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                                 Expanded(
                                   child: Text(
                                     '${item.quantity}x ${item.productName}',
-                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                                   ),
                                 ),
                                 Text(
                                   Formatters.currency(item.subtotal),
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                                 ),
                               ],
                             ),
@@ -1291,7 +1231,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: AppTheme.primary,
+                                    color: Color(0xFF64748B),
                                   ),
                                 ),
                               ),
@@ -1304,7 +1244,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
 
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
-            child: Divider(height: 1),
+            child: Divider(height: 1, color: Color(0xFFE2E8F0)),
           ),
 
           // 5. Financial Totals & Action Buttons (POS Style)
@@ -1324,7 +1264,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                   if (!isPaid && toCollect > 0)
@@ -1332,8 +1272,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       'Due at Door: ${Formatters.currency(toCollect)}',
                       style: const TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.primary,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
                       ),
                     )
                   else
@@ -1342,7 +1282,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: AppTheme.cashGreen,
+                        color: Color(0xFF059669),
                       ),
                     ),
                 ],
@@ -1352,15 +1292,14 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-
-                  // Main Action Button (POS Payment Counter Style)
+                  // Main Action Button (POS Payment Counter Slate Style)
                   if (isPaid)
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.cashGreen,
+                        backgroundColor: const Color(0xFF059669),
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         elevation: 0,
                       ),
                       icon: const Icon(Icons.check_circle_rounded, size: 16),
@@ -1373,10 +1312,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                   else
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primary,
+                        backgroundColor: const Color(0xFF0F172A), // Slate 900 matching POS buttons
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         elevation: 0,
                       ),
                       icon: const Icon(Icons.payment_rounded, size: 16),
@@ -1476,8 +1415,8 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     title: 'Total Shift Volume',
                     value: Formatters.currency(provider.totalCollectedToday),
                     icon: Icons.account_balance_wallet_rounded,
-                    color: AppTheme.primary,
-                    bgColor: AppTheme.primaryLight,
+                    color: const Color(0xFF0F172A),
+                    bgColor: const Color(0xFFF1F5F9),
                     subtitle: 'All door collections',
                   ),
                   _buildMetricCard(
@@ -1507,10 +1446,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryLight,
+                    color: const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.schedule_rounded, color: AppTheme.primary, size: 20),
+                  child: const Icon(Icons.schedule_rounded, color: Color(0xFF0F172A), size: 20),
                 ),
                 const SizedBox(width: 12),
                 const Expanded(
@@ -1665,7 +1604,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               decoration: InputDecoration(
                 hintText: 'Search delivered orders by customer, phone, or address...',
                 hintStyle: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
-                prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppTheme.primary),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Color(0xFF64748B)),
                 suffixIcon: _historySearchQuery.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear_rounded, size: 18, color: AppTheme.textMuted),
@@ -1695,10 +1634,10 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: const BoxDecoration(
-                            color: AppTheme.primaryLight,
+                            color: Color(0xFFF1F5F9),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.history_toggle_off_rounded, size: 36, color: AppTheme.primary),
+                          child: const Icon(Icons.history_toggle_off_rounded, size: 36, color: Color(0xFF64748B)),
                         ),
                         const SizedBox(height: 12),
                         const Text(
@@ -1805,7 +1744,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           ),
           if (delivery.bill != null)
             IconButton(
-              icon: const Icon(Icons.receipt_long_rounded, size: 20, color: AppTheme.primary),
+              icon: const Icon(Icons.receipt_long_rounded, size: 20, color: Color(0xFF0F172A)),
               tooltip: 'View Receipt',
               visualDensity: VisualDensity.compact,
               onPressed: () {

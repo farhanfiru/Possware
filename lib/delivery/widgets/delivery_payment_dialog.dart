@@ -149,7 +149,8 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                           ),
                         ),
                         Text(
-                          delivery.displayBillNumber != null
+                          delivery.displayBillNumber != null &&
+                                  delivery.displayBillNumber != delivery.orderNumber
                               ? '#${delivery.displayBillNumber} • #${delivery.orderNumber}'
                               : '#${delivery.orderNumber}',
                           style: const TextStyle(
@@ -292,22 +293,23 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppTheme.surfaceLight,
+                    color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.surfaceBorder, width: 0.9),
+                    border: Border.all(color: const Color(0xFFE2E8F0), width: 0.9),
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Row(
                             children: [
-                              Icon(Icons.call_split_rounded, size: 14, color: AppTheme.textPrimary),
+                              Icon(Icons.call_split_rounded, size: 14, color: Color(0xFF0F172A)),
                               SizedBox(width: 4),
                               Text(
                                 'Split Breakdown',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppTheme.textPrimary),
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
                               ),
                             ],
                           ),
@@ -324,103 +326,94 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                               child: const Padding(
                                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                                 child: Text(
-                                  'Reset to ₹0',
-                                  style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.bold),
+                                  'Clear',
+                                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                                 ),
                               ),
                             ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text('Cash (₹)', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.bold)),
-                                    if (remaining > 0 && (_enteredCash == 0 || _enteredCash != remaining))
-                                      InkWell(
-                                        onTap: () {
-                                          setState(() {
-                                            final rem = (remaining - _enteredGPay).clamp(0.0, double.infinity);
-                                            _splitCashController.text = _formatTally(rem);
-                                            _validationError = null;
-                                          });
-                                        },
-                                        child: Text(
-                                          _enteredGPay > 0
-                                              ? '+ Rem (₹${_formatTally((remaining - _enteredGPay).clamp(0.0, double.infinity))})'
-                                              : 'All Cash',
-                                          style: const TextStyle(fontSize: 10, color: AppTheme.primary, fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                  ],
+                                const Text(
+                                  'Cash (₹)',
+                                  style: TextStyle(fontSize: 11.5, color: Color(0xFF475569), fontWeight: FontWeight.w700),
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 5),
                                 SizedBox(
-                                  height: 40,
+                                  height: 42,
                                   child: TextField(
                                     controller: _splitCashController,
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     decoration: InputDecoration(
                                       prefixText: '₹ ',
-                                      hintText: '0',
+                                      hintText: '0.00',
+                                      filled: true,
+                                      fillColor: Colors.white,
                                       isDense: true,
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                                      ),
                                     ),
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                                     onChanged: (val) => _autoTallyFromCash(val, remaining),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text('GPay (₹)', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.bold)),
-                                    if (remaining > 0 && (_enteredGPay == 0 || _enteredGPay != remaining))
-                                      InkWell(
-                                        onTap: () {
-                                          setState(() {
-                                            final rem = (remaining - _enteredCash).clamp(0.0, double.infinity);
-                                            _splitGPayController.text = _formatTally(rem);
-                                            _validationError = null;
-                                          });
-                                        },
-                                        child: Text(
-                                          _enteredCash > 0
-                                              ? '+ Rem (₹${_formatTally((remaining - _enteredCash).clamp(0.0, double.infinity))})'
-                                              : 'All GPay',
-                                          style: const TextStyle(fontSize: 10, color: AppTheme.primary, fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                  ],
+                                const Text(
+                                  'GPay / UPI (₹)',
+                                  style: TextStyle(fontSize: 11.5, color: Color(0xFF475569), fontWeight: FontWeight.w700),
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 5),
                                 SizedBox(
-                                  height: 40,
+                                  height: 42,
                                   child: TextField(
                                     controller: _splitGPayController,
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     decoration: InputDecoration(
                                       prefixText: '₹ ',
-                                      hintText: '0',
+                                      hintText: '0.00',
+                                      filled: true,
+                                      fillColor: Colors.white,
                                       isDense: true,
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                      ),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: const BorderSide(color: Color(0xFF0F172A), width: 1.5),
+                                      ),
                                     ),
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                                     onChanged: (val) => _autoTallyFromGPay(val, remaining),
                                   ),
                                 ),
@@ -429,8 +422,19 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      _buildSplitTallySignal(remaining),
+                      if ((remaining - _totalSplit).abs() >= 0.01 && _totalSplit > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          remaining > _totalSplit
+                              ? 'Remaining to collect: ${Formatters.currency(remaining - _totalSplit)}'
+                              : 'Exceeds total by: ${Formatters.currency(_totalSplit - remaining)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: remaining > _totalSplit ? const Color(0xFFB45309) : const Color(0xFFDC2626),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -440,21 +444,21 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                 const SizedBox(height: 10),
                 Text(
                   _validationError!,
-                  style: const TextStyle(fontSize: 12, color: Colors.red, fontWeight: FontWeight.bold),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
                 ),
               ],
 
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
 
-              // Action button
+              // Action button (matching POS dark slate style)
               SizedBox(
                 width: double.infinity,
-                height: 48,
+                height: 46,
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF15803D), // Forest Green
+                    backgroundColor: const Color(0xFF0F172A), // Slate 900
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     elevation: 0,
                   ),
                   icon: _isProcessing
@@ -463,10 +467,10 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
-                      : const Icon(Icons.check_circle_rounded, size: 20),
+                      : const Icon(Icons.check_circle_rounded, size: 18),
                   label: Text(
-                    _isProcessing ? 'RECORDING & DELIVERING...' : 'CONFIRM PAYMENT & COMPLETE DELIVERY',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.3),
+                    _isProcessing ? 'RECORDING PAYMENT...' : 'CONFIRM & COMPLETE DELIVERY',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 0.3),
                   ),
                   onPressed: _isProcessing ? null : _submitDeliveryPayment,
                 ),
@@ -528,57 +532,6 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildSplitTallySignal(double remaining) {
-    final diff = remaining - _totalSplit;
-    final isTallied = diff.abs() < 0.01 && _totalSplit > 0;
-
-    if (isTallied) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFFE8F5E9),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: const Color(0xFF2E7D32)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.check_circle, size: 14, color: Color(0xFF2E7D32)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Tallied: Cash ₹${_enteredCash.toInt()} + GPay ₹${_enteredGPay.toInt()} = ${Formatters.currency(_totalSplit)}',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF8E1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFFB300)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.hourglass_empty, size: 14, color: Color(0xFFE65100)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              diff > 0
-                  ? 'Remaining to tally: ${Formatters.currency(diff)}'
-                  : 'Exceeds due by ${Formatters.currency(-diff)}',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFBF360C)),
-            ),
-          ),
-        ],
       ),
     );
   }
