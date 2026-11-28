@@ -241,6 +241,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
       terminalPrefix: auth.terminalPrefix,
       assignedFloor: auth.assignedFloor,
       isAdmin: auth.isAdmin,
+      canSettleBills: auth.canSettleBills,
     );
 
     final List<PosLayoutTabItem> visibleTabs = _allLayoutTabs.where((tab) {

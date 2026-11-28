@@ -68,27 +68,32 @@ class PosProvider extends ChangeNotifier {
   String? _authTerminalPrefix;
   String? _authAssignedFloor;
   bool _authIsAdmin = false;
+  bool _authCanSettleBills = false;
 
   String? get authUserId => _authUserId;
   String? get authTerminalPrefix => _authTerminalPrefix;
   String? get authAssignedFloor => _authAssignedFloor;
   bool get authIsAdmin => _authIsAdmin;
+  bool get authCanSettleBills => _authCanSettleBills;
 
   void setAuthUserContext({
     String? userId,
     String? terminalPrefix,
     String? assignedFloor,
     bool isAdmin = false,
+    bool canSettleBills = false,
     bool notify = false,
   }) {
     final changed = _authUserId != userId ||
         _authTerminalPrefix != terminalPrefix ||
         _authAssignedFloor != assignedFloor ||
-        _authIsAdmin != isAdmin;
+        _authIsAdmin != isAdmin ||
+        _authCanSettleBills != canSettleBills;
     _authUserId = userId;
     _authTerminalPrefix = terminalPrefix;
     _authAssignedFloor = assignedFloor;
     _authIsAdmin = isAdmin;
+    _authCanSettleBills = canSettleBills;
 
     // Reset selected table if it doesn't belong to newly logged-in user's assigned floor
     if (!isAdmin && assignedFloor != null && assignedFloor.isNotEmpty && assignedFloor.toLowerCase() != 'all' && assignedFloor.toLowerCase() != 'all floors') {
@@ -116,6 +121,7 @@ class PosProvider extends ChangeNotifier {
     _authTerminalPrefix = null;
     _authAssignedFloor = null;
     _authIsAdmin = false;
+    _authCanSettleBills = false;
     notifyListeners();
   }
 
@@ -1948,9 +1954,9 @@ class PosProvider extends ChangeNotifier {
   }
 
   /// Determines if a bill belongs to the specified/current staff or terminal.
-  /// Always returns true for Administrator.
-  bool isBillForUser(Bill b, {String? userId, String? terminalPrefix, bool isAdmin = false}) {
-    if (isAdmin || _authIsAdmin) return true;
+  /// Always returns true for Administrator or Cashier staff with Payments permission.
+  bool isBillForUser(Bill b, {String? userId, String? terminalPrefix, bool isAdmin = false, bool canSettleBills = false}) {
+    if (isAdmin || _authIsAdmin || canSettleBills || _authCanSettleBills) return true;
     final uid = userId ?? _authUserId;
     final term = (terminalPrefix ?? _authTerminalPrefix)?.toUpperCase();
 
@@ -1974,23 +1980,23 @@ class PosProvider extends ChangeNotifier {
   }
 
   /// Returns today's bills partitioned for the logged in staff / terminal.
-  List<Bill> getTodayBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false}) {
+  List<Bill> getTodayBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false, bool canSettleBills = false}) {
     return todayBills
-        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin))
+        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin, canSettleBills: canSettleBills))
         .toList();
   }
 
   /// Returns unpaid bills partitioned for the logged in staff / terminal.
-  List<Bill> getUnpaidBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false}) {
+  List<Bill> getUnpaidBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false, bool canSettleBills = false}) {
     return unpaidBills
-        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin))
+        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin, canSettleBills: canSettleBills))
         .toList();
   }
 
   /// Returns paid bills partitioned for the logged in staff / terminal.
-  List<Bill> getPaidBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false}) {
+  List<Bill> getPaidBillsForUser({String? userId, String? terminalPrefix, bool isAdmin = false, bool canSettleBills = false}) {
     return paidBills
-        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin))
+        .where((b) => isBillForUser(b, userId: userId, terminalPrefix: terminalPrefix, isAdmin: isAdmin, canSettleBills: canSettleBills))
         .toList();
   }
 

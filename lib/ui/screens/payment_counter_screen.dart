@@ -162,16 +162,19 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
       userId: auth.currentUser?.id,
       terminalPrefix: auth.terminalPrefix,
       isAdmin: auth.isAdmin,
+      canSettleBills: auth.canSettleBills,
     ).length;
     final unpaidCount = pos.getUnpaidBillsForUser(
       userId: auth.currentUser?.id,
       terminalPrefix: auth.terminalPrefix,
       isAdmin: auth.isAdmin,
+      canSettleBills: auth.canSettleBills,
     ).length;
     final paidCount = pos.getPaidBillsForUser(
       userId: auth.currentUser?.id,
       terminalPrefix: auth.terminalPrefix,
       isAdmin: auth.isAdmin,
+      canSettleBills: auth.canSettleBills,
     ).length;
 
     return SingleChildScrollView(
@@ -255,18 +258,21 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
         userId: auth.currentUser?.id,
         terminalPrefix: auth.terminalPrefix,
         isAdmin: auth.isAdmin,
+        canSettleBills: auth.canSettleBills,
       );
     } else if (_selectedFilter == 'ALL') {
       bills = pos.getTodayBillsForUser(
         userId: auth.currentUser?.id,
         terminalPrefix: auth.terminalPrefix,
         isAdmin: auth.isAdmin,
+        canSettleBills: auth.canSettleBills,
       );
     } else {
       bills = pos.getUnpaidBillsForUser(
         userId: auth.currentUser?.id,
         terminalPrefix: auth.terminalPrefix,
         isAdmin: auth.isAdmin,
+        canSettleBills: auth.canSettleBills,
       );
     }
 

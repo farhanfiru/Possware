@@ -28,7 +28,8 @@ extension PosProviderBilling on PosProvider {
       final currentUid = _authUserId ?? _supabase.auth.currentUser?.id;
       final currentTerm = _authTerminalPrefix;
 
-      // Always load bills for today's business date (strictly filtered for staff user if not admin)
+      // Always load bills for today's business date (admins and staff with Payments access load all bills; waitstaff restricted to their terminal/bills)
+      final canSeeAllBills = _authIsAdmin || _authCanSettleBills;
       dynamic response;
       try {
         var query = _supabase
@@ -36,7 +37,7 @@ extension PosProviderBilling on PosProvider {
             .select('*, bill_items(*), orders(*, order_items(*))')
             .or('business_date.eq.$bizDateStr,created_at.gte.${cutoff.toUtc().toIso8601String()}');
 
-        if (!_authIsAdmin && currentUid != null && currentUid.isNotEmpty) {
+        if (!canSeeAllBills && currentUid != null && currentUid.isNotEmpty) {
           if (currentTerm != null && currentTerm.isNotEmpty) {
             query = query.or('created_by.eq.$currentUid,bill_number.ilike.%-$currentTerm%');
           } else {
@@ -54,7 +55,7 @@ extension PosProviderBilling on PosProvider {
             .select('*, bill_items(*), orders(*, order_items(*))')
             .gte('created_at', cutoff.toUtc().toIso8601String());
 
-        if (!_authIsAdmin && currentUid != null && currentUid.isNotEmpty) {
+        if (!canSeeAllBills && currentUid != null && currentUid.isNotEmpty) {
           if (currentTerm != null && currentTerm.isNotEmpty) {
             fallbackQuery = fallbackQuery.or('created_by.eq.$currentUid,bill_number.ilike.%-$currentTerm%');
           } else {

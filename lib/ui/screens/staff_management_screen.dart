@@ -294,70 +294,6 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                               ),
                               const SizedBox(height: 14),
 
-                              // Terminal Code / Prefix
-                              const Text('Terminal Code / Bill Prefix', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
-                              const SizedBox(height: 5),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    flex: 3,
-                                    child: TextFormField(
-                                      controller: terminalCtrl,
-                                      textCapitalization: TextCapitalization.characters,
-                                      maxLength: 2,
-                                      onChanged: (_) => setDialogState(() {}),
-                                      decoration: _buildDialogInputDecoration(
-                                        hintText: 'A',
-                                        helperText: 'A (Upstairs), B (Downstairs)',
-                                        prefixIcon: const Icon(Icons.tablet_mac_rounded, size: 20, color: Color(0xFF64748B)),
-                                      ),
-                                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    flex: 4,
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text('Quick Assign:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 6,
-                                          children: ['A', 'B', 'C', 'D'].map((code) {
-                                            return _buildTerminalChip(code, terminalCtrl.text.trim().toUpperCase(), () {
-                                              terminalCtrl.text = code;
-                                              setDialogState(() {});
-                                            });
-                                          }).toList(),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-
-                              // Assigned Floor / Section
-                              const Text(
-                                'Assigned Floor / Section',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: ['All Floors', 'Ground Floor', 'First Floor', 'Second Floor'].map((fl) {
-                                  return _buildFloorChip(
-                                    label: fl,
-                                    isSelected: selectedFloor == fl,
-                                    onTap: () => setDialogState(() => selectedFloor = fl),
-                                  );
-                                }).toList(),
-                              ),
-                              const SizedBox(height: 16),
-
                               // Role Selector
                               const Text('Role', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
                               const SizedBox(height: 8),
@@ -397,6 +333,73 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                 ],
                               ),
                               const SizedBox(height: 16),
+
+                              // Terminal & Floor only apply to POS staff / admin (Delivery riders have no dining tables or bills)
+                              if (selectedRole != 'delivery') ...[
+                                // Terminal Code / Prefix
+                                const Text('Terminal Code / Bill Prefix', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+                                const SizedBox(height: 5),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: TextFormField(
+                                        controller: terminalCtrl,
+                                        textCapitalization: TextCapitalization.characters,
+                                        maxLength: 2,
+                                        onChanged: (_) => setDialogState(() {}),
+                                        decoration: _buildDialogInputDecoration(
+                                          hintText: 'A',
+                                          helperText: 'A (Upstairs), B (Downstairs)',
+                                          prefixIcon: const Icon(Icons.tablet_mac_rounded, size: 20, color: Color(0xFF64748B)),
+                                        ),
+                                        validator: (v) => (selectedRole != 'delivery' && (v == null || v.trim().isEmpty)) ? 'Required' : null,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      flex: 4,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Text('Quick Assign:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B))),
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 6,
+                                            children: ['A', 'B', 'C', 'D'].map((code) {
+                                              return _buildTerminalChip(code, terminalCtrl.text.trim().toUpperCase(), () {
+                                                terminalCtrl.text = code;
+                                                setDialogState(() {});
+                                              });
+                                            }).toList(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+
+                                // Assigned Floor / Section
+                                const Text(
+                                  'Assigned Floor / Section',
+                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: ['All Floors', 'Ground Floor', 'First Floor', 'Second Floor'].map((fl) {
+                                    return _buildFloorChip(
+                                      label: fl,
+                                      isSelected: selectedFloor == fl,
+                                      onTap: () => setDialogState(() => selectedFloor = fl),
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
 
                               // Delivery Rider Banner Notice
                               if (selectedRole == 'delivery') ...[
@@ -571,8 +574,8 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                                       password: passCtrl.text,
                                       fullName: nameCtrl.text,
                                       role: selectedRole,
-                                      terminalPrefix: terminalCtrl.text.trim().toUpperCase(),
-                                      assignedFloor: selectedFloor == 'All Floors' ? null : selectedFloor,
+                                      terminalPrefix: selectedRole == 'delivery' ? 'D' : terminalCtrl.text.trim().toUpperCase(),
+                                      assignedFloor: (selectedRole == 'delivery' || selectedFloor == 'All Floors') ? null : selectedFloor,
                                       allowedSections: sectionsToSave,
                                     );
 
