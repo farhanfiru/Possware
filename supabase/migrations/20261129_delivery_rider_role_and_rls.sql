@@ -168,7 +168,7 @@ CREATE POLICY "Bills update policy" ON public.bills
     )
     WITH CHECK (
         public.is_admin() OR
-        (public.is_pos_staff() AND status != 'PAID') OR
+        public.is_pos_staff() OR
         (
             public.is_delivery_rider() AND
             EXISTS (
