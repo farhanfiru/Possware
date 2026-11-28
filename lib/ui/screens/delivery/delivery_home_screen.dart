@@ -7,9 +7,11 @@ import '../../../core/services/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/delivery_order.dart';
+import '../../../providers/auth_provider.dart';
 import '../../../providers/delivery_provider.dart';
 import '../../widgets/bill_receipt_dialog.dart';
 import '../../widgets/delivery_payment_dialog.dart';
+import '../login_screen.dart';
 
 class DeliveryHomeScreen extends StatefulWidget {
   const DeliveryHomeScreen({super.key});
@@ -117,6 +119,52 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
     setState(() => _currentTabIndex = index);
   }
 
+  void _confirmLogout(BuildContext context) {
+    final nav = Navigator.of(context);
+    final auth = context.read<AuthProvider>();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.logout_rounded, color: AppTheme.primary, size: 22),
+            SizedBox(width: 8),
+            Text('Confirm Sign Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: const Text(
+          'Are you sure you want to sign out of your delivery session?',
+          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await auth.signOut();
+              nav.pushAndRemoveUntil(
+                MaterialPageRoute(
+                  builder: (_) => const LoginScreen(destinationOnSuccess: DeliveryHomeScreen()),
+                ),
+                (route) => false,
+              );
+            },
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DeliveryProvider>();
@@ -155,10 +203,14 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   // ==========================================================================
 
   Widget _buildMobileHeader(BuildContext context, DeliveryProvider provider) {
+    final auth = context.watch<AuthProvider>();
+    final profile = auth.profile;
+    final userName = profile?.fullName ?? auth.currentUser?.email?.split('@').first ?? 'Staff';
+
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: AppTheme.cardBorder, width: 1)),
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
         boxShadow: AppTheme.shadowSoft,
       ),
       child: SafeArea(
@@ -168,20 +220,26 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Logo & Title: Moped icon + CFC DELIVERY
+              // Logo & Title: POSWare logo + POSWare Delivery
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(7),
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryLight,
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: AppTheme.shadowSoft,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                    child: const Icon(
-                      Icons.delivery_dining_rounded,
-                      color: AppTheme.primary,
-                      size: 20,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.asset(
+                        'assets/images/logo.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: AppTheme.primary,
+                          child: const Icon(Icons.two_wheeler_rounded, color: Colors.white, size: 18),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -190,80 +248,95 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'CFC DELIVERY',
+                        'POSWare Delivery',
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.2,
-                          color: AppTheme.textPrimary,
+                          letterSpacing: -0.2,
+                          color: Color(0xFF0F172A),
                         ),
                       ),
                       Text(
                         'Doorstep Partner',
-                        style: TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w500),
+                        style: TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
                       ),
                     ],
                   ),
                 ],
               ),
 
-              // Status Badges & Quick Action
+              // Status Badges, User Pill & Quick Action
               Row(
                 children: [
                   // Active Deliveries Counter Pill (if any)
                   if (provider.activeDeliveries.isNotEmpty)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
                       margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
-                        boxShadow: AppTheme.shadowSoft,
+                        color: const Color(0xFF0F172A),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
                         '${provider.activeDeliveries.length} Pending',
                         style: const TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: AppTheme.primary,
+                          color: Colors.white,
                         ),
                       ),
                     ),
 
-                  // Supabase Live pill matching POS style
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                    decoration: BoxDecoration(
-                      color: provider.errorMessage == null ? AppTheme.cashGreenBg : Colors.amber.shade50,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: provider.errorMessage == null ? AppTheme.cashGreen.withAlpha(80) : Colors.amber.shade300,
-                        width: 0.8,
+                  // User & Logout Menu
+                  PopupMenuButton<String>(
+                    tooltip: 'User Account',
+                    offset: const Offset(0, 36),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    onSelected: (val) {
+                      if (val == 'logout') {
+                        _confirmLogout(context);
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      PopupMenuItem(
+                        enabled: false,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              userName,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+                            ),
+                            Text(
+                              profile?.isAdmin == true ? 'Administrator' : 'Delivery Staff',
+                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
                       ),
-                      boxShadow: AppTheme.shadowSoft,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          provider.errorMessage == null ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                          size: 12,
-                          color: provider.errorMessage == null ? AppTheme.cashGreen : Colors.amber.shade900,
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
+                        value: 'logout',
+                        child: Row(
+                          children: [
+                            Icon(Icons.logout_rounded, size: 18, color: Color(0xFFDC2626)),
+                            SizedBox(width: 8),
+                            Text('Sign Out', style: TextStyle(fontSize: 12.5, color: Color(0xFFDC2626), fontWeight: FontWeight.w600)),
+                          ],
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          provider.errorMessage == null ? 'Online' : 'Offline',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: provider.errorMessage == null ? AppTheme.cashGreen : Colors.amber.shade900,
-                          ),
-                        ),
-                      ],
+                      ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                      ),
+                      child: const Icon(Icons.person_rounded, size: 18, color: Color(0xFF0F172A)),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
 
                   // Refresh Button
                   IconButton(
@@ -273,7 +346,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
                           )
-                        : const Icon(Icons.refresh_rounded, size: 22, color: AppTheme.textPrimary),
+                        : const Icon(Icons.refresh_rounded, size: 20, color: Color(0xFF0F172A)),
                     tooltip: 'Refresh Deliveries',
                     onPressed: provider.isLoading ? null : () => provider.loadDeliveries(),
                   ),
@@ -287,10 +360,15 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
   }
 
   Widget _buildDesktopHeader(BuildContext context, DeliveryProvider provider) {
+    final auth = context.watch<AuthProvider>();
+    final profile = auth.profile;
+    final userName = profile?.fullName ?? auth.currentUser?.email?.split('@').first ?? 'Staff';
+
     return Container(
       decoration: const BoxDecoration(
-        color: AppTheme.surface,
-        border: Border(bottom: BorderSide(color: AppTheme.surfaceBorder, width: 0.9)),
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0), width: 1)),
+        boxShadow: AppTheme.shadowSoft,
       ),
       child: SafeArea(
         bottom: false,
@@ -302,16 +380,22 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
-                      color: AppTheme.primaryLight,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.primaryBorder, width: 0.8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                    child: const Icon(
-                      Icons.delivery_dining_rounded,
-                      color: AppTheme.primary,
-                      size: 20,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.asset(
+                        'assets/images/logo.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: AppTheme.primary,
+                          child: const Icon(Icons.two_wheeler_rounded, color: Colors.white, size: 20),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -320,17 +404,17 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'CFC RESTAURANT DELIVERY',
+                        'POSWare Delivery',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.3,
-                          color: AppTheme.textPrimary,
+                          letterSpacing: -0.2,
+                          color: Color(0xFF0F172A),
                         ),
                       ),
                       Text(
-                        'Doorstep Deliveries & Collections',
-                        style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                        'Doorstep Partner Platform',
+                        style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
                       ),
                     ],
                   ),
@@ -371,34 +455,50 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                 ),
               ),
 
-              // Right Status & Clock
+              // Right Status, User Profile & Clock
               Row(
                 children: [
-                  // Online Supabase indicator
+                  // User Profile Pill with Sign Out Button
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: AppTheme.cashGreenBg,
+                      color: const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.cashGreen.withAlpha(80), width: 0.8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.cloud_done_rounded, size: 14, color: AppTheme.cashGreen),
-                        SizedBox(width: 6),
+                        const Icon(Icons.person_outline_rounded, size: 14, color: Color(0xFF0F172A)),
+                        const SizedBox(width: 6),
                         Text(
-                          'Live Supabase',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.cashGreen,
+                          userName,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                        ),
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE2E8F0),
+                            borderRadius: BorderRadius.circular(6),
                           ),
+                          child: Text(
+                            profile?.isAdmin == true ? 'ADMIN' : 'RIDER',
+                            style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFDC2626)),
+                          tooltip: 'Sign Out',
+                          onPressed: () => _confirmLogout(context),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 14),
 
                   // Live Clock
                   Column(
@@ -407,11 +507,11 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                     children: [
                       Text(
                         Formatters.formatTime(_currentTime),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.textPrimary),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
                       ),
                       Text(
                         Formatters.formatDate(_currentTime),
-                        style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                        style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
                       ),
                     ],
                   ),
@@ -424,7 +524,7 @@ class _DeliveryHomeScreenState extends State<DeliveryHomeScreen> {
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary),
                           )
-                        : const Icon(Icons.refresh_rounded, size: 22, color: AppTheme.textPrimary),
+                        : const Icon(Icons.refresh_rounded, size: 22, color: Color(0xFF0F172A)),
                     tooltip: 'Refresh Deliveries',
                     onPressed: provider.isLoading ? null : () => provider.loadDeliveries(),
                   ),

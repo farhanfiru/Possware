@@ -5,7 +5,8 @@ import '../../providers/auth_provider.dart';
 import 'main_layout_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final Widget? destinationOnSuccess;
+  const LoginScreen({super.key, this.destinationOnSuccess});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -40,7 +41,7 @@ class _LoginScreenState extends State<LoginScreen> {
       Navigator.of(context).pushReplacement(
         PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 300),
-          pageBuilder: (_, __, ___) => const MainLayoutScreen(),
+          pageBuilder: (_, __, ___) => widget.destinationOnSuccess ?? const MainLayoutScreen(),
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
