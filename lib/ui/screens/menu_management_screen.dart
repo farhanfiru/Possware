@@ -17,6 +17,7 @@ class MenuManagementScreen extends StatefulWidget {
 class _MenuManagementScreenState extends State<MenuManagementScreen> {
   Shop? _selectedShop;
   String _selectedCategory = 'ALL';
+  String _selectedStatusFilter = 'ALL'; // 'ALL', 'ACTIVE', 'OUT_OF_STOCK'
   final TextEditingController _searchController = TextEditingController();
   bool _isSaving = false;
 
@@ -43,6 +44,8 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
 
     return allProducts.where((p) {
       if (p.shopId != _selectedShop!.id) return false;
+      if (_selectedStatusFilter == 'ACTIVE' && !p.isActive) return false;
+      if (_selectedStatusFilter == 'OUT_OF_STOCK' && p.isActive) return false;
       if (_selectedCategory != 'ALL' && p.category.toLowerCase() != _selectedCategory.toLowerCase()) {
         return false;
       }
@@ -397,6 +400,9 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
 
     final categories = _getCategoriesForShop(allProducts);
     final filtered = _getFilteredProducts(allProducts);
+    final shopProducts = _selectedShop != null ? allProducts.where((p) => p.shopId == _selectedShop!.id).toList() : <Product>[];
+    final activeCount = shopProducts.where((p) => p.isActive).length;
+    final outOfStockCount = shopProducts.where((p) => !p.isActive).length;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -546,6 +552,18 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+
+                  // Availability Status Filter Tabs
+                  Row(
+                    children: [
+                      _buildStatusFilterChip('ALL', 'All (${shopProducts.length})'),
+                      const SizedBox(width: 6),
+                      _buildStatusFilterChip('ACTIVE', 'Active ($activeCount)'),
+                      const SizedBox(width: 6),
+                      _buildStatusFilterChip('OUT_OF_STOCK', 'Out of Stock ($outOfStockCount)', isAlert: outOfStockCount > 0),
+                    ],
+                  ),
                   if (categories.length > 1) ...[
                     const SizedBox(height: 8),
                     SingleChildScrollView(
@@ -660,6 +678,21 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                                             ),
                                           ),
                                         ),
+                                        if (!product.isActive) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFEF2F2),
+                                              borderRadius: BorderRadius.circular(4),
+                                              border: Border.all(color: const Color(0xFFFECACA), width: 0.8),
+                                            ),
+                                            child: const Text(
+                                              'OUT OF STOCK',
+                                              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                     const SizedBox(height: 3),
@@ -736,6 +769,52 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                         );
                       },
                     ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusFilterChip(String key, String label, {bool isAlert = false}) {
+    final isSelected = _selectedStatusFilter == key;
+    return InkWell(
+      onTap: () => setState(() => _selectedStatusFilter = key),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? (key == 'OUT_OF_STOCK' ? const Color(0xFFDC2626) : const Color(0xFF0F172A))
+              : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected
+                ? (key == 'OUT_OF_STOCK' ? const Color(0xFFDC2626) : const Color(0xFF0F172A))
+                : (isAlert ? const Color(0xFFFECACA) : const Color(0xFFCBD5E1)),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isAlert && !isSelected) ...[
+              Container(
+                width: 6,
+                height: 6,
+                margin: const EdgeInsets.only(right: 5),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFDC2626),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? Colors.white : (isAlert ? const Color(0xFFDC2626) : const Color(0xFF334155)),
+              ),
             ),
           ],
         ),

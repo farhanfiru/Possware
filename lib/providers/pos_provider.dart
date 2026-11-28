@@ -332,10 +332,11 @@ class PosProvider extends ChangeNotifier {
           .clamp(0.0, double.infinity);
   int get totalItemCount => _cart.fold(0, (sum, item) => sum + item.quantity);
 
-  // Filtered Products for selected shop and category
+  // Filtered Products for selected shop and category (only active products displayed in POS Terminal)
   List<Product> get filteredProducts {
     if (_selectedShop == null) return [];
     return _allProducts.where((p) {
+      if (!p.isActive) return false;
       if (p.shopId != _selectedShop!.id) return false;
       if (_selectedCategory != 'ALL' && p.category != _selectedCategory) return false;
       if (_productSearchQuery.isNotEmpty) {
@@ -353,7 +354,7 @@ class PosProvider extends ChangeNotifier {
   List<String> get currentShopCategories {
     if (_selectedShop == null) return ['ALL'];
     final cats = _allProducts
-        .where((p) => p.shopId == _selectedShop!.id)
+        .where((p) => p.shopId == _selectedShop!.id && p.isActive)
         .map((p) => p.category)
         .toSet()
         .toList();
@@ -631,7 +632,6 @@ class PosProvider extends ChangeNotifier {
       final response = await _supabase
           .from('products')
           .select('*')
-          .neq('is_active', false)
           .order('name', ascending: true)
           .timeout(const Duration(milliseconds: 2000));
 
