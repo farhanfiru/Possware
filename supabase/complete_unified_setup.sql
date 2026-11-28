@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
     email TEXT,
     full_name TEXT NOT NULL DEFAULT 'Staff Member',
-    role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('admin', 'staff')),
+    role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('admin', 'staff', 'delivery')),
     allowed_sections TEXT[] NOT NULL DEFAULT ARRAY['pos', 'tables', 'active_orders']::TEXT[],
     terminal_prefix TEXT NOT NULL DEFAULT 'A',
     assigned_floor TEXT DEFAULT NULL,
@@ -292,6 +292,41 @@ AS $$
         SELECT 1 FROM public.profiles 
         WHERE id = auth.uid() 
           AND is_active = true
+    );
+$$;
+
+-- 2a. Check if caller is a Delivery Rider
+CREATE OR REPLACE FUNCTION public.is_delivery_rider()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM public.profiles 
+        WHERE id = auth.uid() 
+          AND (LOWER(role::TEXT) = 'delivery' OR 'delivery' = ANY(allowed_sections))
+          AND is_active = true
+    );
+$$;
+
+-- 2b. Check if caller is POS staff (Cashier/Waitstaff) or Admin (NOT a pure delivery rider)
+CREATE OR REPLACE FUNCTION public.is_pos_staff()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM public.profiles 
+        WHERE id = auth.uid() 
+          AND is_active = true
+          AND (
+            LOWER(role::TEXT) = 'admin' OR 
+            (LOWER(role::TEXT) = 'staff' AND ('pos' = ANY(allowed_sections) OR 'tables' = ANY(allowed_sections) OR 'active_orders' = ANY(allowed_sections) OR 'payments' = ANY(allowed_sections)))
+          )
     );
 $$;
 
@@ -686,15 +721,29 @@ DECLARE
     v_user_id UUID;
     v_encrypted_pw TEXT;
     v_clean_email TEXT := LOWER(TRIM(p_email));
+    v_clean_role TEXT := LOWER(TRIM(p_role));
     v_clean_term TEXT := UPPER(COALESCE(NULLIF(TRIM(p_terminal_prefix), ''), 'A'));
     v_clean_floor TEXT := NULLIF(TRIM(p_assigned_floor), '');
+    v_sections TEXT[];
 BEGIN
     IF NOT public.is_admin() THEN
         RAISE EXCEPTION 'Access denied: Only administrators can create staff accounts.';
     END IF;
 
+    IF v_clean_role NOT IN ('admin', 'staff', 'delivery') THEN
+        RAISE EXCEPTION 'Invalid role. Must be admin, staff, or delivery.';
+    END IF;
+
     IF EXISTS (SELECT 1 FROM auth.users WHERE email = v_clean_email) THEN
         RAISE EXCEPTION 'An account with email % already exists.', v_clean_email;
+    END IF;
+
+    IF v_clean_role = 'delivery' THEN
+        v_sections := ARRAY['delivery']::TEXT[];
+    ELSIF v_clean_role = 'admin' THEN
+        v_sections := ARRAY['pos', 'tables', 'active_orders', 'payments', 'daily_sales', 'printer_settings', 'menu_management', 'promotions', 'staff_management', 'delivery']::TEXT[];
+    ELSE
+        v_sections := p_allowed_sections;
     END IF;
 
     v_user_id := gen_random_uuid();
@@ -708,7 +757,7 @@ BEGIN
         '00000000-0000-0000-0000-000000000000', v_user_id, 'authenticated', 'authenticated',
         v_clean_email, v_encrypted_pw, now(),
         '{"provider":"email","providers":["email"]}'::jsonb,
-        jsonb_build_object('full_name', TRIM(p_full_name), 'role', LOWER(TRIM(p_role)), 'terminal_prefix', v_clean_term, 'assigned_floor', v_clean_floor),
+        jsonb_build_object('full_name', TRIM(p_full_name), 'role', v_clean_role, 'terminal_prefix', v_clean_term, 'assigned_floor', v_clean_floor),
         now(), now(), '', '', '', ''
     );
 
@@ -721,7 +770,7 @@ BEGIN
     INSERT INTO public.profiles (
         id, email, full_name, role, allowed_sections, terminal_prefix, assigned_floor, is_active
     ) VALUES (
-        v_user_id, v_clean_email, TRIM(p_full_name), LOWER(TRIM(p_role)), p_allowed_sections, v_clean_term, v_clean_floor, true
+        v_user_id, v_clean_email, TRIM(p_full_name), v_clean_role, v_sections, v_clean_term, v_clean_floor, true
     )
     ON CONFLICT (id) DO UPDATE SET
         email = EXCLUDED.email, full_name = EXCLUDED.full_name, role = EXCLUDED.role,
@@ -741,24 +790,41 @@ CREATE OR REPLACE FUNCTION public.update_staff_profile(
     p_allowed_sections TEXT[],
     p_is_active BOOLEAN,
     p_terminal_prefix TEXT DEFAULT 'A',
-    p_assigned_floor TEXT DEFAULT NULL
+    p_assigned_floor TEXT DEFAULT NULL,
+    p_role TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, auth, pg_temp
 AS $$
 DECLARE
     v_clean_term TEXT := UPPER(COALESCE(NULLIF(TRIM(p_terminal_prefix), ''), 'A'));
     v_clean_floor TEXT := NULLIF(TRIM(p_assigned_floor), '');
+    v_clean_role TEXT := LOWER(TRIM(COALESCE(p_role, '')));
+    v_final_role TEXT;
+    v_final_sections TEXT[];
 BEGIN
     IF NOT public.is_admin() THEN
         RAISE EXCEPTION 'Access denied: Only administrators can update staff profiles.';
     END IF;
 
+    SELECT role INTO v_final_role FROM public.profiles WHERE id = p_target_user_id;
+
+    IF v_clean_role IN ('admin', 'staff', 'delivery') THEN
+        v_final_role := v_clean_role;
+    END IF;
+
+    IF v_final_role = 'delivery' THEN
+        v_final_sections := ARRAY['delivery']::TEXT[];
+    ELSE
+        v_final_sections := p_allowed_sections;
+    END IF;
+
     UPDATE public.profiles
     SET full_name = TRIM(p_full_name),
-        allowed_sections = p_allowed_sections,
+        role = v_final_role,
+        allowed_sections = v_final_sections,
         terminal_prefix = v_clean_term,
         assigned_floor = v_clean_floor,
         is_active = p_is_active,
@@ -768,6 +834,7 @@ BEGIN
     UPDATE auth.users
     SET raw_user_meta_data = raw_user_meta_data || jsonb_build_object(
         'full_name', TRIM(p_full_name), 
+        'role', v_final_role,
         'terminal_prefix', v_clean_term,
         'assigned_floor', v_clean_floor
     ),
@@ -963,17 +1030,17 @@ CREATE POLICY "Products admin write policy" ON public.products
     USING (public.is_admin())
     WITH CHECK (public.is_admin());
 
--- 3. DINING TABLES POLICIES
+-- 3. DINING TABLES POLICIES (Delivery Riders Blocked)
 DROP POLICY IF EXISTS "Dining tables read policy" ON public.dining_tables;
 CREATE POLICY "Dining tables read policy" ON public.dining_tables
     FOR SELECT TO authenticated
-    USING (public.is_staff_or_admin());
+    USING (public.is_admin() OR public.is_pos_staff());
 
 DROP POLICY IF EXISTS "Dining tables update policy" ON public.dining_tables;
 CREATE POLICY "Dining tables update policy" ON public.dining_tables
     FOR UPDATE TO authenticated
-    USING (public.is_staff_or_admin())
-    WITH CHECK (public.is_staff_or_admin());
+    USING (public.is_admin() OR public.is_pos_staff())
+    WITH CHECK (public.is_admin() OR public.is_pos_staff());
 
 DROP POLICY IF EXISTS "Dining tables admin write policy" ON public.dining_tables;
 CREATE POLICY "Dining tables admin write policy" ON public.dining_tables
@@ -981,25 +1048,33 @@ CREATE POLICY "Dining tables admin write policy" ON public.dining_tables
     USING (public.is_admin())
     WITH CHECK (public.is_admin());
 
--- 4. ORDERS & ORDER ITEMS POLICIES
+-- 4. ORDERS & ORDER ITEMS POLICIES (Isolated Delivery Access)
 DROP POLICY IF EXISTS "Orders read policy" ON public.orders;
 CREATE POLICY "Orders read policy" ON public.orders
     FOR SELECT TO authenticated
     USING (
+        public.is_admin() OR
         created_by = auth.uid() OR
         created_by IS NULL OR
-        public.is_admin() OR
+        (order_type = 'DELIVERY' AND public.is_delivery_rider()) OR
         (
-            status IN ('OPEN', 'IN_PROGRESS', 'READY') AND
-            order_type = 'DINE_IN' AND
-            table_display IS NOT NULL AND
-            EXISTS (
-                SELECT 1 FROM public.dining_tables dt
-                WHERE (
-                    LOWER(TRIM(dt.table_name)) = LOWER(TRIM(orders.table_display)) OR
-                    REPLACE(LOWER(TRIM(dt.table_name)), 'table ', 't') = REPLACE(LOWER(TRIM(orders.table_display)), 'table ', 't')
+            public.is_pos_staff() AND
+            (
+                order_type IN ('TAKEAWAY', 'DELIVERY') OR
+                (
+                    order_type = 'DINE_IN' AND
+                    (
+                        table_display IS NULL OR
+                        EXISTS (
+                            SELECT 1 FROM public.dining_tables dt
+                            WHERE (
+                                LOWER(TRIM(dt.table_name)) = LOWER(TRIM(orders.table_display)) OR
+                                REPLACE(LOWER(TRIM(dt.table_name)), 'table ', 't') = REPLACE(LOWER(TRIM(orders.table_display)), 'table ', 't')
+                            )
+                            AND public.can_access_floor(dt.floor)
+                        )
+                    )
                 )
-                AND public.can_access_floor(dt.floor)
             )
         )
     );
@@ -1007,7 +1082,7 @@ CREATE POLICY "Orders read policy" ON public.orders
 DROP POLICY IF EXISTS "Orders insert policy" ON public.orders;
 CREATE POLICY "Orders insert policy" ON public.orders
     FOR INSERT TO authenticated
-    WITH CHECK (public.is_staff_or_admin());
+    WITH CHECK (public.is_admin() OR public.is_pos_staff());
 
 DROP POLICY IF EXISTS "Orders update policy" ON public.orders;
 CREATE POLICY "Orders update policy" ON public.orders
@@ -1016,25 +1091,15 @@ CREATE POLICY "Orders update policy" ON public.orders
         public.is_admin() OR
         created_by = auth.uid() OR
         created_by IS NULL OR
-        (
-            status IN ('OPEN', 'IN_PROGRESS', 'READY') AND
-            order_type = 'DINE_IN' AND
-            table_display IS NOT NULL AND
-            EXISTS (
-                SELECT 1 FROM public.dining_tables dt
-                WHERE (
-                    LOWER(TRIM(dt.table_name)) = LOWER(TRIM(orders.table_display)) OR
-                    REPLACE(LOWER(TRIM(dt.table_name)), 'table ', 't') = REPLACE(LOWER(TRIM(orders.table_display)), 'table ', 't')
-                )
-                AND public.can_access_floor(dt.floor)
-            )
-        )
+        (order_type = 'DELIVERY' AND public.is_delivery_rider()) OR
+        (public.is_pos_staff() AND status IN ('OPEN', 'IN_PROGRESS', 'READY', 'COMPLETED'))
     )
     WITH CHECK (
         public.is_admin() OR
         created_by = auth.uid() OR
         created_by IS NULL OR
-        status IN ('OPEN', 'IN_PROGRESS', 'READY', 'COMPLETED')
+        (order_type = 'DELIVERY' AND public.is_delivery_rider() AND status IN ('OPEN', 'IN_PROGRESS', 'READY', 'COMPLETED')) OR
+        (public.is_pos_staff() AND status IN ('OPEN', 'IN_PROGRESS', 'READY', 'COMPLETED'))
     );
 
 DROP POLICY IF EXISTS "Orders delete policy" ON public.orders;
@@ -1045,20 +1110,10 @@ CREATE POLICY "Orders delete policy" ON public.orders
 DROP POLICY IF EXISTS "Order items all policy" ON public.order_items;
 CREATE POLICY "Order items all policy" ON public.order_items
     FOR ALL TO authenticated
-    USING (public.is_staff_or_admin())
-    WITH CHECK (public.is_staff_or_admin());
+    USING (public.is_admin() OR public.is_pos_staff() OR (public.is_delivery_rider() AND EXISTS (SELECT 1 FROM public.orders o WHERE o.id = order_items.order_id AND o.order_type = 'DELIVERY')))
+    WITH CHECK (public.is_admin() OR public.is_pos_staff());
 
--- 5. BILLS & BILL ITEMS POLICIES (Hardened Settled Immutability)
-DROP POLICY IF EXISTS "Bills insert policy" ON public.bills;
-CREATE POLICY "Bills insert policy" ON public.bills
-    FOR INSERT TO authenticated
-    WITH CHECK (
-        public.is_admin() OR
-        created_by = auth.uid() OR
-        created_by IS NULL OR
-        public.is_staff_or_admin()
-    );
-
+-- 5. BILLS & BILL ITEMS POLICIES (Isolated Doorstep Collection & Payment Clearance)
 DROP POLICY IF EXISTS "Bills read policy" ON public.bills;
 CREATE POLICY "Bills read policy" ON public.bills
     FOR SELECT TO authenticated
@@ -1066,7 +1121,21 @@ CREATE POLICY "Bills read policy" ON public.bills
         public.is_admin() OR
         created_by = auth.uid() OR
         created_by IS NULL OR
-        public.is_staff_or_admin()
+        public.is_pos_staff() OR
+        (
+            public.is_delivery_rider() AND
+            EXISTS (
+                SELECT 1 FROM public.orders o
+                WHERE o.id = bills.order_id AND o.order_type = 'DELIVERY'
+            )
+        )
+    );
+
+DROP POLICY IF EXISTS "Bills insert policy" ON public.bills;
+CREATE POLICY "Bills insert policy" ON public.bills
+    FOR INSERT TO authenticated
+    WITH CHECK (
+        public.is_admin() OR public.is_pos_staff()
     );
 
 DROP POLICY IF EXISTS "Bills update policy" ON public.bills;
@@ -1074,11 +1143,26 @@ CREATE POLICY "Bills update policy" ON public.bills
     FOR UPDATE TO authenticated
     USING (
         public.is_admin() OR
-        (public.is_staff_or_admin() AND status != 'PAID')
+        (public.is_pos_staff() AND status != 'PAID') OR
+        (
+            public.is_delivery_rider() AND
+            status != 'PAID' AND
+            EXISTS (
+                SELECT 1 FROM public.orders o
+                WHERE o.id = bills.order_id AND o.order_type = 'DELIVERY'
+            )
+        )
     )
     WITH CHECK (
         public.is_admin() OR
-        (public.is_staff_or_admin() AND status != 'PAID')
+        public.is_pos_staff() OR
+        (
+            public.is_delivery_rider() AND
+            EXISTS (
+                SELECT 1 FROM public.orders o
+                WHERE o.id = bills.order_id AND o.order_type = 'DELIVERY'
+            )
+        )
     );
 
 DROP POLICY IF EXISTS "Bills delete policy" ON public.bills;
@@ -1089,8 +1173,19 @@ CREATE POLICY "Bills delete policy" ON public.bills
 DROP POLICY IF EXISTS "Bill items all policy" ON public.bill_items;
 CREATE POLICY "Bill items all policy" ON public.bill_items
     FOR ALL TO authenticated
-    USING (public.is_staff_or_admin())
-    WITH CHECK (public.is_staff_or_admin());
+    USING (
+        public.is_admin() OR
+        public.is_pos_staff() OR
+        (
+            public.is_delivery_rider() AND
+            EXISTS (
+                SELECT 1 FROM public.bills b
+                JOIN public.orders o ON o.id = b.order_id
+                WHERE b.id = bill_items.bill_id AND o.order_type = 'DELIVERY'
+            )
+        )
+    )
+    WITH CHECK (public.is_admin() OR public.is_pos_staff());
 
 -- 6. SEQUENCES, SETTINGS & CUSTOMERS POLICIES
 DROP POLICY IF EXISTS "Allow authenticated read daily_bill_sequences" ON public.daily_bill_sequences;
@@ -1128,6 +1223,8 @@ DO $$ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.dining_tables;
     ALTER PUBLICATION supabase_realtime ADD TABLE public.products;
     ALTER PUBLICATION supabase_realtime ADD TABLE public.shops;
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.customers;
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.promotions;
 EXCEPTION WHEN OTHERS THEN null;
 END $$;
 
