@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import '../../data/models/dining_table.dart';
 import '../../data/models/order.dart';
 import '../../data/models/product.dart';
 import '../../data/models/shop.dart';
+import '../utils/app_logger.dart';
 
 /// LocalStorageService handles zero-latency offline persistence for CFC POS.
 /// Guarantees that the app is 100% functional with full menu, tables, billing,
@@ -71,6 +73,47 @@ class LocalStorageService {
 
   File _getFile(String filename) => File('${_docsDir!.path}/$filename');
 
+  static final Map<String, Future<void>> _fileLocks = {};
+
+  Future<void> _safeWriteFile(String filename, String content) async {
+    while (_fileLocks.containsKey(filename)) {
+      try {
+        await _fileLocks[filename];
+      } catch (_) {}
+    }
+
+    final completer = Completer<void>();
+    _fileLocks[filename] = completer.future;
+
+    try {
+      if (_docsDir == null) {
+        throw StateError('Cannot write $filename: LocalStorageService not initialized (_docsDir is null)');
+      }
+      final targetFile = _getFile(filename);
+      final tmpFile = File('${targetFile.path}.tmp');
+      await tmpFile.writeAsString(content, flush: true);
+
+      // On Windows, target must be deleted before rename if it already exists
+      if (Platform.isWindows && await targetFile.exists()) {
+        try {
+          await targetFile.delete();
+        } catch (_) {}
+      }
+      await tmpFile.rename(targetFile.path);
+    } catch (e) {
+      // Fallback: direct write if rename fails
+      try {
+        await _getFile(filename).writeAsString(content, flush: true);
+      } catch (err) {
+        AppLogger.error('[LocalStorageService] Error writing $filename: $err');
+        rethrow;
+      }
+    } finally {
+      completer.complete();
+      _fileLocks.remove(filename);
+    }
+  }
+
   // --------------------------------------------------------------------------
   // Shops
   // --------------------------------------------------------------------------
@@ -94,8 +137,7 @@ class LocalStorageService {
   Future<void> _saveShopsToDisk() async {
     try {
       if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_shops.json');
-      await file.writeAsString(jsonEncode(_cachedShops.map((s) => s.toJson()).toList()));
+      await _safeWriteFile('cfc_cache_shops.json', jsonEncode(_cachedShops.map((s) => s.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -122,8 +164,7 @@ class LocalStorageService {
   Future<void> _saveProductsToDisk() async {
     try {
       if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_products.json');
-      await file.writeAsString(jsonEncode(_cachedProducts.map((p) => p.toJson()).toList()));
+      await _safeWriteFile('cfc_cache_products.json', jsonEncode(_cachedProducts.map((p) => p.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -150,8 +191,7 @@ class LocalStorageService {
   Future<void> _saveTablesToDisk() async {
     try {
       if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_tables.json');
-      await file.writeAsString(jsonEncode(_cachedTables.map((t) => t.toJson()).toList()));
+      await _safeWriteFile('cfc_cache_tables.json', jsonEncode(_cachedTables.map((t) => t.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -175,13 +215,24 @@ class LocalStorageService {
   }
 
   Future<void> upsertBill(Bill bill) async {
-    final idx = _cachedBills.indexWhere((b) => b.id == bill.id || b.billNumber == bill.billNumber);
+    final idx = _cachedBills.indexWhere((b) => b.id == bill.id);
+    final previousBill = idx >= 0 ? _cachedBills[idx] : null;
     if (idx >= 0) {
       _cachedBills[idx] = bill;
     } else {
       _cachedBills.insert(0, bill);
     }
-    await _saveBillsToDisk();
+    try {
+      await _saveBillsToDisk();
+    } catch (e) {
+      // Rollback in-memory cache on disk write failure
+      if (idx >= 0) {
+        _cachedBills[idx] = previousBill!;
+      } else {
+        _cachedBills.removeAt(0);
+      }
+      rethrow;
+    }
   }
 
   Future<void> deleteBill(String billId) async {
@@ -190,13 +241,12 @@ class LocalStorageService {
   }
 
   Future<void> _saveBillsToDisk() async {
-    try {
-      if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_bills.json');
-      // Limit to latest 300 bills on disk for optimal mobile performance
-      final toStore = _cachedBills.take(300).map((b) => b.toJson()).toList();
-      await file.writeAsString(jsonEncode(toStore));
-    } catch (_) {}
+    if (_docsDir == null) {
+      throw StateError('Cannot save bills: LocalStorageService not initialized (_docsDir is null)');
+    }
+    // Limit to latest 300 bills on disk for optimal mobile performance
+    final toStore = _cachedBills.take(300).map((b) => b.toJson()).toList();
+    await _safeWriteFile('cfc_cache_bills.json', jsonEncode(toStore));
   }
 
   // --------------------------------------------------------------------------
@@ -220,12 +270,23 @@ class LocalStorageService {
 
   Future<void> upsertOrder(OrderModel order) async {
     final idx = _cachedOrders.indexWhere((o) => o.id == order.id);
+    final previousOrder = idx >= 0 ? _cachedOrders[idx] : null;
     if (idx >= 0) {
       _cachedOrders[idx] = order;
     } else {
       _cachedOrders.insert(0, order);
     }
-    await _saveOrdersToDisk();
+    try {
+      await _saveOrdersToDisk();
+    } catch (e) {
+      // Rollback in-memory cache on disk write failure
+      if (idx >= 0) {
+        _cachedOrders[idx] = previousOrder!;
+      } else {
+        _cachedOrders.removeAt(0);
+      }
+      rethrow;
+    }
   }
 
   // Phase 3: Maps orderId -> timestamp when it was marked terminal with 24h TTL
@@ -270,12 +331,11 @@ class LocalStorageService {
   Future<void> _saveTerminalOrdersToDisk() async {
     try {
       if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_terminal_orders.json');
       final Map<String, String> toSave = {};
       for (final entry in _terminalOrderTimestamps.entries) {
         toSave[entry.key] = entry.value.toIso8601String();
       }
-      await file.writeAsString(jsonEncode(toSave));
+      await _safeWriteFile('cfc_cache_terminal_orders.json', jsonEncode(toSave));
     } catch (_) {}
   }
 
@@ -288,6 +348,28 @@ class LocalStorageService {
   void unmarkOrderTerminal(String orderId) {
     if (orderId.trim().isEmpty) return;
     if (_terminalOrderTimestamps.remove(orderId.trim()) != null) {
+      _saveTerminalOrdersToDisk();
+    }
+  }
+
+  /// Self-healing: if an order is marked terminal locally but has no bill locally or remotely,
+  /// purge it from terminal status so it can be restored to active orders rather than lost.
+  /// Never purges orders that have pending queue actions or were explicitly cancelled!
+  void purgeOrphanTerminalOrders({
+    required Set<String> knownBilledOrderIds,
+    required Set<String> pendingQueueOrderIds,
+    required Set<String> cancelledOrderIds,
+  }) {
+    final orphaned = _terminalOrderTimestamps.keys
+        .where((oId) =>
+            !knownBilledOrderIds.contains(oId) &&
+            !pendingQueueOrderIds.contains(oId) &&
+            !cancelledOrderIds.contains(oId))
+        .toList();
+    if (orphaned.isNotEmpty) {
+      for (final id in orphaned) {
+        _terminalOrderTimestamps.remove(id);
+      }
       _saveTerminalOrdersToDisk();
     }
   }
@@ -321,11 +403,10 @@ class LocalStorageService {
   }
 
   Future<void> _saveOrdersToDisk() async {
-    try {
-      if (_docsDir == null) return;
-      final file = _getFile('cfc_cache_orders.json');
-      await file.writeAsString(jsonEncode(_cachedOrders.map((o) => o.toJson()).toList()));
-    } catch (_) {}
+    if (_docsDir == null) {
+      throw StateError('Cannot save orders: LocalStorageService not initialized (_docsDir is null)');
+    }
+    await _safeWriteFile('cfc_cache_orders.json', jsonEncode(_cachedOrders.map((o) => o.toJson()).toList()));
   }
 
   // --------------------------------------------------------------------------
@@ -349,6 +430,7 @@ class LocalStorageService {
       capacity: (i == 3 || i == 7) ? 6 : (i == 9 ? 8 : (i % 2 == 0 ? 2 : 4)),
       status: 'AVAILABLE',
       isActive: true,
+      floor: i < 5 ? 'Ground Floor' : 'First Floor',
     ));
   }
 

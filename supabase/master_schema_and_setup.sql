@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS public.order_items (
     unit_price NUMERIC(10, 2) NOT NULL CHECK (unit_price >= 0),
     subtotal NUMERIC(10, 2) NOT NULL CHECK (subtotal >= 0),
     notes TEXT,
+    printed_quantity NUMERIC(10, 2) NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
@@ -301,6 +302,37 @@ BEGIN
     );
   END IF;
 
+  -- Table Concurrency Guard: For DINE_IN orders, verify table is not already occupied by another active OPEN order
+  IF (p_order->>'order_type') = 'DINE_IN' AND NULLIF(TRIM(p_order->>'table_display'), '') IS NOT NULL AND v_new_status = 'OPEN' THEN
+    DECLARE
+      v_tbl_str TEXT := LOWER(TRIM(p_order->>'table_display'));
+      v_tbl_short TEXT := REPLACE(v_tbl_str, 'table ', 't');
+      v_conflict_id UUID;
+      v_conflict_num TEXT;
+    BEGIN
+      -- Row Lock on dining_tables: Serializes concurrent attempts to book the same table!
+      PERFORM 1 FROM public.dining_tables
+      WHERE LOWER(TRIM(table_name)) = v_tbl_str
+         OR REPLACE(LOWER(TRIM(table_name)), 'table ', 't') = v_tbl_short
+      FOR UPDATE;
+
+      SELECT id, order_number INTO v_conflict_id, v_conflict_num
+      FROM public.orders
+      WHERE status = 'OPEN'
+        AND id != v_order_id
+        AND (
+          LOWER(TRIM(table_display)) = v_tbl_str
+          OR REPLACE(LOWER(TRIM(table_display)), 'table ', 't') = v_tbl_short
+        )
+      LIMIT 1;
+
+      IF v_conflict_id IS NOT NULL THEN
+        RAISE EXCEPTION 'TABLE_ALREADY_OCCUPIED: Table "%" was just occupied by Order #%.',
+          p_order->>'table_display', v_conflict_num;
+      END IF;
+    END;
+  END IF;
+
   -- Upsert Order Header
   INSERT INTO public.orders (
     id,
@@ -365,7 +397,8 @@ BEGIN
       quantity NUMERIC,
       unit_price NUMERIC,
       subtotal NUMERIC,
-      notes TEXT
+      notes TEXT,
+      printed_quantity NUMERIC
     ) LOOP
       v_sid_text := TRIM(COALESCE(v_item.shop_id, ''));
       IF v_sid_text = '' THEN
@@ -401,6 +434,7 @@ BEGIN
         unit_price,
         subtotal,
         notes,
+        printed_quantity,
         created_at,
         updated_at
       ) VALUES (
@@ -413,6 +447,7 @@ BEGIN
         COALESCE(v_item.unit_price, 0.00),
         v_item_subtotal,
         v_item.notes,
+        COALESCE(v_item.printed_quantity, COALESCE(v_item.quantity, 1)),
         NOW(),
         NOW()
       );
@@ -438,6 +473,25 @@ BEGIN
         last_order_at = NOW();
     EXCEPTION WHEN OTHERS THEN
       -- Optional customer upsert issue should never abort the order
+    END;
+  END IF;
+
+  -- Safe enum cast for dining table status
+  IF (p_order->>'order_type') = 'DINE_IN' AND NULLIF(TRIM(p_order->>'table_display'), '') IS NOT NULL THEN
+    BEGIN
+      UPDATE public.dining_tables
+      SET status = CASE WHEN v_new_status = 'OPEN' THEN 'OCCUPIED'::public.table_status_enum ELSE 'AVAILABLE'::public.table_status_enum END
+      WHERE LOWER(TRIM(table_name)) = LOWER(TRIM(p_order->>'table_display'))
+         OR REPLACE(LOWER(TRIM(table_name)), 'table ', 't') = REPLACE(LOWER(TRIM(p_order->>'table_display')), 'table ', 't');
+    EXCEPTION WHEN OTHERS THEN
+      BEGIN
+        UPDATE public.dining_tables
+        SET status = CASE WHEN v_new_status = 'OPEN' THEN 'OCCUPIED'::table_status_enum ELSE 'AVAILABLE'::table_status_enum END
+        WHERE LOWER(TRIM(table_name)) = LOWER(TRIM(p_order->>'table_display'))
+           OR REPLACE(LOWER(TRIM(table_name)), 'table ', 't') = REPLACE(LOWER(TRIM(p_order->>'table_display')), 'table ', 't');
+      EXCEPTION WHEN OTHERS THEN
+        NULL;
+      END;
     END;
   END IF;
 

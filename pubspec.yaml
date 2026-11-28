@@ -43,6 +43,7 @@ dependencies:
   url_launcher: ^6.3.2
   flutter_local_notifications: ^22.3.1
   shared_preferences: ^2.3.2
+  permission_handler: ^11.3.1
   print_bluetooth_thermal: 1.2.1
   esc_pos_utils_plus: ^2.0.4
   path_provider: ^2.1.6

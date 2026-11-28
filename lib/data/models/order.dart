@@ -30,7 +30,8 @@ extension OrderTypeExtension on OrderType {
   }
 
   static OrderType fromString(String val, {String? notes}) {
-    switch (val.toUpperCase()) {
+    final clean = val.trim().toUpperCase().replaceAll(' ', '_').replaceAll('-', '_');
+    switch (clean) {
       case 'DINE_IN':
         return OrderType.dineIn;
       case 'WALKIN':
@@ -51,6 +52,15 @@ extension OrderTypeExtension on OrderType {
         return OrderType.dineIn;
     }
   }
+
+  /// Strictly resolves a database-safe order_type string ('WALKIN', 'PARCEL', 'DINE_IN', 'DELIVERY').
+  /// NEVER returns null, preventing Postgres 23502 not-null constraint errors.
+  static String resolveDbOrderType(String? rawType, {bool hasDelivAddr = false, String? notes}) {
+    if (hasDelivAddr) return 'DELIVERY';
+    final clean = (rawType ?? '').trim();
+    if (clean.isEmpty) return 'DINE_IN';
+    return fromString(clean, notes: notes).dbValue;
+  }
 }
 
 class OrderModel {
@@ -70,6 +80,7 @@ class OrderModel {
   final double parcelCharge;
   final double totalAmount;
   final List<OrderItem> items;
+  final String? createdBy;
   final DateTime createdAt;
   final DateTime? completedAt;
 
@@ -90,6 +101,7 @@ class OrderModel {
     this.parcelCharge = 0.0,
     required this.totalAmount,
     this.items = const [],
+    this.createdBy,
     required this.createdAt,
     this.completedAt,
   });
@@ -103,11 +115,12 @@ class OrderModel {
     if (RegExp(r'^\d+$').hasMatch(trimmed)) {
       return trimmed.padLeft(3, '0');
     }
-    final match = RegExp(r'-(\d+)$').firstMatch(trimmed);
+    final match = RegExp(r'-([A-Za-z]*)(\d+)$').firstMatch(trimmed);
     if (match != null) {
-      final n = int.tryParse(match.group(1)!);
+      final letter = match.group(1) ?? '';
+      final n = int.tryParse(match.group(2)!);
       if (n != null) {
-        return n.toString().padLeft(3, '0');
+        return letter.isEmpty ? n.toString().padLeft(3, '0') : '$letter${n.toString().padLeft(3, '0')}';
       }
     }
     return trimmed;
@@ -196,6 +209,8 @@ class OrderModel {
           unitPrice: ex.unitPrice,
           subtotal: (ex.quantity + it.quantity) * ex.unitPrice,
           notes: ex.notes,
+          minQuantity: ex.minQuantity + it.minQuantity,
+          printedQuantity: ex.printedQuantity + it.printedQuantity,
         );
       } else {
         parsedItems.add(it);
@@ -254,6 +269,7 @@ class OrderModel {
       parcelCharge: pCharge,
       totalAmount: finalTotal,
       items: parsedItems,
+      createdBy: json['created_by'] as String?,
       createdAt: json['created_at'] != null
           ? DateTime.parse(json['created_at'] as String)
           : DateTime.now(),
@@ -280,6 +296,7 @@ class OrderModel {
       'tax': tax,
       'parcel_charge': parcelCharge,
       'total_amount': totalAmount,
+      if (createdBy != null) 'created_by': createdBy,
       'created_at': createdAt.toUtc().toIso8601String(),
       'completed_at': completedAt?.toUtc().toIso8601String(),
       'order_items': items.map((i) => i.toJson()).toList(),

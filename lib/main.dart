@@ -7,21 +7,25 @@ import 'core/config/supabase_config.dart';
 import 'core/services/local_storage_service.dart';
 import 'core/services/offline_sync_service.dart';
 import 'core/services/printer_service.dart';
+import 'core/services/restaurant_settings_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/utils/app_logger.dart';
+import 'providers/auth_provider.dart';
 import 'providers/pos_provider.dart';
 import 'ui/screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLogger.initialize();
 
   // 1. Global crash protection: Never allow silent black screens
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
-    debugPrint('CFC FlutterError: ${details.exceptionAsString()}');
+    AppLogger.error('CFC FlutterError: ${details.exceptionAsString()}', details.exception, details.stack);
   };
 
   PlatformDispatcher.instance.onError = (error, stack) {
-    debugPrint('CFC Uncaught async error: $error\n$stack');
+    AppLogger.error('CFC Uncaught async error: $error', error, stack);
     return true; // Prevents app crash
   };
 
@@ -37,7 +41,7 @@ Future<void> main() async {
               const Icon(Icons.restaurant_rounded, color: Colors.white, size: 48),
               const SizedBox(height: 16),
               const Text(
-                'CFC Food Court POS',
+                'POSWare',
                 style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
@@ -60,6 +64,13 @@ Future<void> main() async {
     debugPrint('LocalStorageService init warning: $e');
   }
 
+  // Also initialize offline sync queue & docsDir from disk immediately (always ready, offline or online)
+  try {
+    await OfflineSyncService().loadFromDisk();
+  } catch (e) {
+    debugPrint('OfflineSyncService loadFromDisk warning: $e');
+  }
+
   // 3. Initialize Supabase client safely with timeout (prevents startup hanging when offline)
   bool isSupabaseReady = false;
   try {
@@ -80,15 +91,20 @@ Future<void> main() async {
   scheduleMicrotask(() async {
     if (isSupabaseReady) {
       try {
-        await OfflineSyncService().initialize(Supabase.instance.client);
+        OfflineSyncService().start(Supabase.instance.client);
       } catch (e) {
-        debugPrint('OfflineSyncService init warning: $e');
+        debugPrint('OfflineSyncService start warning: $e');
       }
     }
     try {
       await PrinterService().initialize();
     } catch (e) {
       debugPrint('PrinterService init warning: $e');
+    }
+    try {
+      await RestaurantSettingsService().initialize();
+    } catch (e) {
+      debugPrint('RestaurantSettingsService init warning: $e');
     }
   });
 }
@@ -100,12 +116,14 @@ class CfcPosApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => PosProvider()),
         ChangeNotifierProvider.value(value: OfflineSyncService()),
         ChangeNotifierProvider.value(value: PrinterService()),
+        ChangeNotifierProvider.value(value: RestaurantSettingsService()),
       ],
       child: MaterialApp(
-        title: 'CFC Multi-Shop Restaurant POS',
+        title: 'POSWare POS',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
         scrollBehavior: const MaterialScrollBehavior().copyWith(

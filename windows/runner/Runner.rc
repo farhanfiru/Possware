@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.cfc" "\0"
-            VALUE "FileDescription", "cfc_pos" "\0"
+            VALUE "CompanyName", "POSWare" "\0"
+            VALUE "FileDescription", "POSWare POS" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "cfc_pos" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.cfc. All rights reserved." "\0"
-            VALUE "OriginalFilename", "cfc_pos.exe" "\0"
-            VALUE "ProductName", "cfc_pos" "\0"
+            VALUE "InternalName", "POSWare POS" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 POSWare. All rights reserved." "\0"
+            VALUE "OriginalFilename", "POSWare POS.exe" "\0"
+            VALUE "ProductName", "POSWare POS" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

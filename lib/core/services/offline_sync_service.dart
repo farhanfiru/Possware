@@ -6,8 +6,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:cfc_pos/core/services/local_storage_service.dart';
+import 'package:cfc_pos/core/utils/app_logger.dart';
 import 'package:cfc_pos/core/utils/uuid_util.dart';
 import 'package:cfc_pos/data/models/bill.dart';
+import 'package:cfc_pos/data/models/order.dart';
 
 /// OfflineSyncService manages the resilient, multi-day background sync queue.
 /// Preserves exact creation timestamps, customer details, split payments,
@@ -26,6 +28,7 @@ class OfflineSyncService extends ChangeNotifier {
   bool _isOnline = true;
   bool _hasSyncErrors = false;
   String? _lastSyncErrorMessage;
+  String _terminalPrefix = 'A';
   Timer? _syncTimer;
   Timer? _heartbeatTimer;
   SupabaseClient? _supabaseClient;
@@ -41,6 +44,23 @@ class OfflineSyncService extends ChangeNotifier {
   bool get hasSyncErrors => _hasSyncErrors;
   String? get lastSyncErrorMessage => _lastSyncErrorMessage;
 
+  /// Dismiss the red sync-error banner without retrying, and drop permanently failing items.
+  void clearSyncError() {
+    _hasSyncErrors = false;
+    _lastSyncErrorMessage = null;
+    _queue.removeWhere((item) => ((item['retryCount'] as int?) ?? 0) >= 5);
+    _saveQueue();
+    notifyListeners();
+  }
+  String get terminalPrefix => _terminalPrefix;
+
+  void setTerminalPrefix(String prefix) {
+    final clean = prefix.trim().toUpperCase();
+    if (clean.isNotEmpty) {
+      _terminalPrefix = clean;
+    }
+  }
+
   @visibleForTesting
   void clearQueueForTesting() {
     _queue.clear();
@@ -48,13 +68,29 @@ class OfflineSyncService extends ChangeNotifier {
     _lastSyncErrorMessage = null;
   }
 
-  Future<void> initialize(SupabaseClient client) async {
-    _supabaseClient = client;
+  /// Loads disk directory, queue files, and SharedPreferences offline state.
+  /// Always called at app startup regardless of network or Supabase status.
+  Future<void> loadFromDisk() async {
     try {
       _docsDir = await getApplicationDocumentsDirectory();
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.error('[OfflineSyncService] getApplicationDocumentsDirectory error: $e');
+    }
 
     await _loadQueue();
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedTerm = prefs.getString('cfc_current_terminal_prefix');
+      if (savedTerm != null && savedTerm.trim().isNotEmpty) {
+        _terminalPrefix = savedTerm.trim().toUpperCase();
+      }
+    } catch (_) {}
+  }
+
+  /// Starts background sync and heartbeat timers once Supabase client is ready.
+  void start(SupabaseClient client) {
+    _supabaseClient = client;
 
     // Start background sync timer every 8 seconds
     _syncTimer?.cancel();
@@ -72,6 +108,12 @@ class OfflineSyncService extends ChangeNotifier {
     checkConnection().then((online) {
       if (online) drainQueue();
     });
+  }
+
+  /// Convenience initialization for both disk load and timer start.
+  Future<void> initialize(SupabaseClient client) async {
+    await loadFromDisk();
+    start(client);
   }
 
   void disposeService() {
@@ -120,39 +162,116 @@ class OfflineSyncService extends ChangeNotifier {
 
   Future<void> _loadQueue() async {
     try {
+      final Map<String, Map<String, dynamic>> mergedById = {};
+
+      // 1. Preserve any items currently in memory
+      for (final item in _queue) {
+        final id = (item['id'] as String?) ?? 'SYNC_${DateTime.now().microsecondsSinceEpoch}';
+        mergedById[id] = item;
+      }
+
+      // 2. Load from disk file (with .tmp recovery if prior atomic write was interrupted)
       final file = _getQueueFile();
-      if (file != null && await file.exists()) {
-        final content = await file.readAsString();
-        if (content.trim().isNotEmpty) {
-          final List<dynamic> list = jsonDecode(content);
-          _queue = list.cast<Map<String, dynamic>>();
-          notifyListeners();
-          return;
+      if (file != null) {
+        final tmpFile = File('${file.path}.tmp');
+        if (await tmpFile.exists()) {
+          final tmpNewer = !(await file.exists()) ||
+              (await tmpFile.lastModified()).isAfter(await file.lastModified());
+          if (tmpNewer) {
+            AppLogger.info('[OfflineSyncService] Recovering queue from interrupted write (.tmp is newer). Renaming .tmp → queue file.');
+            try {
+              if (Platform.isWindows && await file.exists()) {
+                await file.delete();
+              }
+              await tmpFile.rename(file.path);
+            } catch (renameErr) {
+              AppLogger.error('[OfflineSyncService] Failed to recover .tmp queue file: $renameErr');
+            }
+          } else {
+            try { await tmpFile.delete(); } catch (_) {}
+          }
+        }
+
+        if (await file.exists()) {
+          final content = await file.readAsString();
+          if (content.trim().isNotEmpty) {
+            final List<dynamic> list = jsonDecode(content);
+            for (final dynamic item in list) {
+              if (item is Map) {
+                final map = Map<String, dynamic>.from(item);
+                final id = (map['id'] as String?) ?? 'SYNC_${DateTime.now().microsecondsSinceEpoch}_${mergedById.length}';
+                mergedById[id] = map;
+              }
+            }
+          }
         }
       }
 
-      // Fallback to SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefQueueKey);
-      if (raw != null && raw.isNotEmpty) {
-        final List<dynamic> list = jsonDecode(raw);
-        _queue = list.cast<Map<String, dynamic>>();
-        notifyListeners();
+      // 3. Load from SharedPreferences and merge any items not present on disk
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_prefQueueKey);
+        if (raw != null && raw.isNotEmpty) {
+          final List<dynamic> list = jsonDecode(raw);
+          for (final dynamic item in list) {
+            if (item is Map) {
+              final map = Map<String, dynamic>.from(item);
+              final id = (map['id'] as String?) ?? 'SYNC_${DateTime.now().microsecondsSinceEpoch}_${mergedById.length}';
+              mergedById.putIfAbsent(id, () => map);
+            }
+          }
+        }
+      } catch (e) {
+        AppLogger.error('[OfflineSyncService] Error loading queue from SharedPreferences: $e');
       }
-    } catch (_) {}
+
+      _queue = mergedById.values.toList();
+      notifyListeners();
+    } catch (e) {
+      AppLogger.error('[OfflineSyncService] _loadQueue error: $e');
+    }
   }
 
+  static Future<void>? _queueWriteFuture;
+
   Future<void> _saveQueue() async {
+    while (_queueWriteFuture != null) {
+      try {
+        await _queueWriteFuture;
+      } catch (_) {}
+    }
+
+    final completer = Completer<void>();
+    _queueWriteFuture = completer.future;
+
     try {
       final encoded = jsonEncode(_queue);
       final file = _getQueueFile();
       if (file != null) {
-        await file.writeAsString(encoded);
+        // Atomic write: write to .tmp first, then rename so a power cut mid-write
+        // never leaves a corrupt queue file. _loadQueue recovers from .tmp on next start.
+        final tmpFile = File('${file.path}.tmp');
+        try {
+          await tmpFile.writeAsString(encoded, flush: true);
+          if (Platform.isWindows && await file.exists()) {
+            await file.delete();
+          }
+          await tmpFile.rename(file.path);
+        } catch (_) {
+          // Fallback: direct write if rename fails
+          await file.writeAsString(encoded, flush: true);
+        }
       }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefQueueKey, encoded);
       notifyListeners();
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.error('[OfflineSyncService] _saveQueue error: $e');
+      rethrow;
+    } finally {
+      completer.complete();
+      _queueWriteFuture = null;
+    }
   }
 
   Future<String> generateOfflineOrderNumber({List<dynamic>? knownOrders, List<dynamic>? knownBills}) async {
@@ -267,82 +386,76 @@ class OfflineSyncService extends ChangeNotifier {
     List<dynamic>? knownOrders,
     int? preferredSequence,
     bool commitSequence = true,
+    String? terminalPrefix,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final cachedTerm = prefs.getString('cfc_current_terminal_prefix');
+      final cleanTerminal = (terminalPrefix ?? (cachedTerm != null && cachedTerm.isNotEmpty ? cachedTerm : _terminalPrefix)).trim().toUpperCase();
+      final term = cleanTerminal.isEmpty ? 'A' : cleanTerminal;
+
       final bizDate = computeBusinessDate();
       final dd = bizDate.day.toString().padLeft(2, '0');
       final mm = bizDate.month.toString().padLeft(2, '0');
-      final prefix = '$dd$mm'; // e.g. '0211'
+      final prefix = '$dd$mm'; // e.g. '1411'
       final bizDateKey = '${bizDate.year}-$mm-$dd';
 
       final Set<int> existingSequences = {};
 
-      // 1. Authoritative check from Supabase when online (syncs sequences across Tablet 1 & Tablet 2)
+      // 1. Authoritative generation directly in Supabase when online
       if (_isOnline && _supabaseClient != null) {
         try {
-          final cutoff = DateTime(bizDate.year, bizDate.month, bizDate.day, 3);
-          final cutoffIso = cutoff.toUtc().toIso8601String();
-          final results = await Future.wait([
-            _supabaseClient!
-                .from('bills')
-                .select('bill_number')
-                .gte('created_at', cutoffIso)
-                .timeout(const Duration(milliseconds: 6000)),
-            _supabaseClient!
-                .from('orders')
-                .select('order_number')
-                .gte('created_at', cutoffIso)
-                .timeout(const Duration(milliseconds: 6000)),
-          ]);
-          for (final row in (results[0] as List)) {
-            final bNum = (row['bill_number'] as String? ?? '').trim();
-            if (bNum.startsWith('$prefix-')) {
-              final parts = bNum.split('-');
-              if (parts.length >= 2) {
-                final n = int.tryParse(parts[1]);
-                if (n != null) existingSequences.add(n);
+          final dynamic remoteBillNumber = await _supabaseClient!
+              .rpc('generate_next_bill_number', params: {'p_terminal': term})
+              .timeout(const Duration(milliseconds: 1500));
+          if (remoteBillNumber != null && remoteBillNumber.toString().trim().isNotEmpty) {
+            final billNumStr = remoteBillNumber.toString().trim();
+            final parts = billNumStr.split('-');
+            if (parts.length >= 2) {
+              final digits = parts[1].replaceAll(RegExp(r'[^0-9]'), '');
+              final seq = int.tryParse(digits);
+              if (seq != null) {
+                await prefs.setInt('last_seq_${bizDateKey}_$term', seq);
+                await commitBillSequence(seq, bizDateKey, term);
               }
             }
+            return billNumStr;
           }
-          for (final row in (results[1] as List)) {
-            final oNum = (row['order_number'] as String? ?? '').trim();
-            if (oNum.startsWith('$prefix-')) {
-              final parts = oNum.split('-');
-              if (parts.length >= 2) {
-                final n = int.tryParse(parts[1]);
-                if (n != null) existingSequences.add(n);
-              }
-            }
+        } catch (e) {
+          debugPrint('[OfflineSyncService] Remote bill number RPC fallback: $e');
+        }
+      }
+
+      // Helper to extract sequence for this terminal
+      void checkNum(String? numStr) {
+        if (numStr == null) return;
+        final trimmed = numStr.trim();
+        if (trimmed.startsWith('$prefix-$term')) {
+          final suffix = trimmed.substring('$prefix-$term'.length);
+          final digits = suffix.replaceAll(RegExp(r'[^0-9]'), '');
+          final n = int.tryParse(digits);
+          if (n != null) existingSequences.add(n);
+        } else if (term == 'A' && trimmed.startsWith('$prefix-')) {
+          // If terminal is A and legacy bill format (e.g. 1411-001)
+          final parts = trimmed.split('-');
+          if (parts.length >= 2 && !RegExp(r'^[A-Z]').hasMatch(parts[1])) {
+            final n = int.tryParse(parts[1]);
+            if (n != null) existingSequences.add(n);
           }
-        } catch (_) {}
+        }
       }
 
       // 2. Check max bill sequence across known in-memory bills
       if (knownBills != null && knownBills.isNotEmpty) {
         for (final dynamic b in knownBills) {
-          final String bNum = (b.billNumber as String? ?? '').trim();
-          if (bNum.startsWith('$prefix-')) {
-            final parts = bNum.split('-');
-            if (parts.length >= 2) {
-              final n = int.tryParse(parts[1]);
-              if (n != null) existingSequences.add(n);
-            }
-          }
+          checkNum(b.billNumber as String?);
         }
       }
 
       // 3. Check max order sequence across known in-memory orders
       if (knownOrders != null && knownOrders.isNotEmpty) {
         for (final dynamic o in knownOrders) {
-          final String oNum = (o.orderNumber as String? ?? '').trim();
-          if (oNum.startsWith('$prefix-')) {
-            final parts = oNum.split('-');
-            if (parts.length >= 2) {
-              final n = int.tryParse(parts[1]);
-              if (n != null) existingSequences.add(n);
-            }
-          }
+          checkNum(o.orderNumber as String?);
         }
       }
 
@@ -350,14 +463,7 @@ class OfflineSyncService extends ChangeNotifier {
       try {
         final localBills = LocalStorageService().getBills();
         for (final b in localBills) {
-          final bNum = b.billNumber.trim();
-          if (bNum.startsWith('$prefix-')) {
-            final parts = bNum.split('-');
-            if (parts.length >= 2) {
-              final n = int.tryParse(parts[1]);
-              if (n != null) existingSequences.add(n);
-            }
-          }
+          checkNum(b.billNumber);
         }
       } catch (_) {}
 
@@ -365,14 +471,7 @@ class OfflineSyncService extends ChangeNotifier {
       try {
         final localOrders = LocalStorageService().getOrders();
         for (final o in localOrders) {
-          final oNum = o.orderNumber.trim();
-          if (oNum.startsWith('$prefix-')) {
-            final parts = oNum.split('-');
-            if (parts.length >= 2) {
-              final n = int.tryParse(parts[1]);
-              if (n != null) existingSequences.add(n);
-            }
-          }
+          checkNum(o.orderNumber);
         }
       } catch (_) {}
 
@@ -383,17 +482,8 @@ class OfflineSyncService extends ChangeNotifier {
           if (payload != null) {
             final billMap = payload['bill'] as Map<String, dynamic>?;
             final orderMap = payload['order'] as Map<String, dynamic>?;
-            final bNum = (billMap?['bill_number'] as String?)?.trim();
-            final oNum = (orderMap?['order_number'] as String?)?.trim();
-            for (final numStr in [bNum, oNum]) {
-              if (numStr != null && numStr.startsWith('$prefix-')) {
-                final parts = numStr.split('-');
-                if (parts.length >= 2) {
-                  final n = int.tryParse(parts[1]);
-                  if (n != null) existingSequences.add(n);
-                }
-              }
-            }
+            checkNum((billMap?['bill_number'] as String?)?.trim());
+            checkNum((orderMap?['order_number'] as String?)?.trim());
           }
         } catch (_) {}
       }
@@ -403,11 +493,13 @@ class OfflineSyncService extends ChangeNotifier {
         assignedSeq = preferredSequence;
       } else {
         int maxSeq = 0;
+        final seqPrefKey = '${_prefBillSeqKey}_$term';
+        final dayPrefKey = 'cfc_offline_bill_day_key_$term';
 
-        // Baseline floor: always respect the persisted sequence counter for today
-        final lastBizDate = prefs.getString('cfc_offline_bill_day_key');
+        // Baseline floor: always respect the persisted sequence counter for today and this terminal
+        final lastBizDate = prefs.getString(dayPrefKey);
         if (lastBizDate == bizDateKey) {
-          final prefSeq = prefs.getInt(_prefBillSeqKey) ?? 0;
+          final prefSeq = prefs.getInt(seqPrefKey) ?? 0;
           if (prefSeq > maxSeq) maxSeq = prefSeq;
         }
 
@@ -423,22 +515,65 @@ class OfflineSyncService extends ChangeNotifier {
       }
 
       if (commitSequence) {
-        await commitBillSequence(assignedSeq, bizDateKey);
+        await commitBillSequence(assignedSeq, bizDateKey, term);
       }
-      return '$prefix-${assignedSeq.toString().padLeft(3, '0')}';
-    } catch (_) {
+      return '$prefix-$term${assignedSeq.toString().padLeft(3, '0')}';
+    } catch (e) {
+      AppLogger.error('[OfflineSyncService] generateOfflineBillNumber error: $e');
       final bizDate = computeBusinessDate();
       final dd = bizDate.day.toString().padLeft(2, '0');
       final mm = bizDate.month.toString().padLeft(2, '0');
-      final seqStr = (preferredSequence ?? 1).toString().padLeft(3, '0');
-      return '$dd$mm-$seqStr';
+      final term = (terminalPrefix ?? _terminalPrefix).trim().toUpperCase();
+      final cleanTerm = term.isEmpty ? 'A' : term;
+      final prefix = '$dd$mm';
+
+      int fallbackSeq = 0;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final seqPrefKey = '${_prefBillSeqKey}_$cleanTerm';
+        fallbackSeq = prefs.getInt(seqPrefKey) ?? 0;
+
+        for (final b in LocalStorageService().getBills()) {
+          final bNum = b.billNumber.trim();
+          if (bNum.startsWith('$prefix-$cleanTerm')) {
+            final suffix = bNum.substring('$prefix-$cleanTerm'.length);
+            final n = int.tryParse(suffix.replaceAll(RegExp(r'[^0-9]'), ''));
+            if (n != null && n > fallbackSeq) fallbackSeq = n;
+          } else if (cleanTerm == 'A' && bNum.startsWith('$prefix-')) {
+            final parts = bNum.split('-');
+            if (parts.length >= 2 && !RegExp(r'^[A-Z]').hasMatch(parts[1])) {
+              final n = int.tryParse(parts[1]);
+              if (n != null && n > fallbackSeq) fallbackSeq = n;
+            }
+          }
+        }
+        for (final item in _queue) {
+          final payload = item['payload'] as Map<String, dynamic>?;
+          final bMap = payload?['bill'] as Map<String, dynamic>?;
+          final bNum = (bMap?['bill_number'] as String?)?.trim() ?? '';
+          if (bNum.startsWith('$prefix-$cleanTerm')) {
+            final suffix = bNum.substring('$prefix-$cleanTerm'.length);
+            final n = int.tryParse(suffix.replaceAll(RegExp(r'[^0-9]'), ''));
+            if (n != null && n > fallbackSeq) fallbackSeq = n;
+          }
+        }
+      } catch (_) {}
+
+      final next = fallbackSeq > 0 ? (fallbackSeq + 1) : (preferredSequence ?? 1);
+      final seqStr = next.toString().padLeft(3, '0');
+      return '$prefix-$cleanTerm$seqStr';
     }
   }
 
-  /// Strictly commits a bill/order sequence counter so it only advances monotonically
-  Future<void> commitBillSequence(int sequence, [String? bizDateKey]) async {
+  /// Strictly commits a bill/order sequence counter so it only advances monotonically per terminal
+  Future<void> commitBillSequence(int sequence, [String? bizDateKey, String? terminalPrefix]) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final term = (terminalPrefix ?? _terminalPrefix).trim().toUpperCase();
+      final cleanTerm = term.isEmpty ? 'A' : term;
+      final seqPrefKey = '${_prefBillSeqKey}_$cleanTerm';
+      final dayPrefKey = 'cfc_offline_bill_day_key_$cleanTerm';
+
       final dateKey = bizDateKey ?? () {
         final bizDate = computeBusinessDate();
         final mm = bizDate.month.toString().padLeft(2, '0');
@@ -446,17 +581,17 @@ class OfflineSyncService extends ChangeNotifier {
         return '${bizDate.year}-$mm-$dd';
       }();
 
-      final lastDate = prefs.getString('cfc_offline_bill_day_key');
+      final lastDate = prefs.getString(dayPrefKey);
       if (lastDate != dateKey) {
         // Date rollover: reset sequence floor to today's initial sequence
-        await prefs.setString('cfc_offline_bill_day_key', dateKey);
-        await prefs.setInt(_prefBillSeqKey, sequence);
+        await prefs.setString(dayPrefKey, dateKey);
+        await prefs.setInt(seqPrefKey, sequence);
         return;
       }
 
-      final current = prefs.getInt(_prefBillSeqKey) ?? 0;
+      final current = prefs.getInt(seqPrefKey) ?? 0;
       if (sequence > current) {
-        await prefs.setInt(_prefBillSeqKey, sequence);
+        await prefs.setInt(seqPrefKey, sequence);
       }
     } catch (_) {}
   }
@@ -484,11 +619,12 @@ class OfflineSyncService extends ChangeNotifier {
 
     if (action == 'RECORD_PAYMENT') {
       // A payment settles the bill and completes the order.
-      // Purge any older pending CLOSE_ORDER or SAVE_BILL for this bill or order!
-      _queue.removeWhere((q) {
+      // DO NOT drop pending CLOSE_ORDER or SAVE_BILL! Dropping them destroys the safety net if the bill
+      // was not yet confirmed in Supabase. Instead, upgrade any queued CLOSE_ORDER or SAVE_BILL to PAID!
+      for (final q in _queue) {
         final qAct = q['action'] as String;
         final qPayload = q['payload'] as Map<String, dynamic>?;
-        if (qPayload == null) return false;
+        if (qPayload == null) continue;
 
         final qBillId = qPayload['bill_id'] as String? ?? (qPayload['bill'] as Map?)?['id'] as String?;
         final qOrdId = qPayload['order_id'] as String? ??
@@ -500,11 +636,21 @@ class OfflineSyncService extends ChangeNotifier {
 
         if (matchesBill || matchesOrder) {
           if (qAct == 'CLOSE_ORDER' || qAct == 'SAVE_BILL') {
-            return true;
+            final bMap = qPayload['bill'] as Map<String, dynamic>?;
+            if (bMap != null) {
+              bMap['payment_status'] = 'PAID';
+              bMap['status'] = 'PAID';
+              final fullB = payload['full_bill'] as Map<String, dynamic>?;
+              if (fullB != null) {
+                if (fullB['paid_amount'] != null) bMap['paid_amount'] = fullB['paid_amount'];
+                if (fullB['cash_amount'] != null) bMap['cash_amount'] = fullB['cash_amount'];
+                if (fullB['upi_amount'] != null) bMap['upi_amount'] = fullB['upi_amount'];
+                if (fullB['payment_method'] != null) bMap['payment_method'] = fullB['payment_method'];
+              }
+            }
           }
         }
-        return false;
-      });
+      }
 
       // Refinement 1: DO NOT DROP SAVE_ORDER! Update its status to COMPLETED so all order_items are saved!
       if (targetOrderId != null && targetOrderId.isNotEmpty) {
@@ -567,7 +713,12 @@ class OfflineSyncService extends ChangeNotifier {
       'retryCount': 0,
     };
     _queue.add(item);
-    await _saveQueue();
+    try {
+      await _saveQueue();
+    } catch (e) {
+      _queue.removeLast();
+      rethrow;
+    }
     // Try immediate drain if online
     if (_isOnline) {
       drainQueue();
@@ -601,9 +752,12 @@ class OfflineSyncService extends ChangeNotifier {
 
     final List<Map<String, dynamic>> remaining = [];
     final Set<String> failedEntityIds = {};
+    final Set<String> succeededItemIds = {};
     bool networkFailureOccurred = false;
 
-    for (final item in _queue) {
+    final queueSnapshot = List<Map<String, dynamic>>.from(_queue);
+
+    for (final item in queueSnapshot) {
       if (networkFailureOccurred) {
         remaining.add(item);
         continue;
@@ -670,10 +824,13 @@ class OfflineSyncService extends ChangeNotifier {
 
       try {
         await _executeAction(client, action, payload);
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('[OfflineSyncService] Sync action $action failed: $e');
+        final itemId = item['id'] as String?;
+        if (itemId != null) succeededItemIds.add(itemId);
+        if (action == 'CLOSE_ORDER' || action == 'SAVE_BILL' || action == 'RECORD_PAYMENT') {
+          await Future.delayed(const Duration(seconds: 2));
         }
+      } catch (e) {
+        AppLogger.error('[OfflineSyncService] Sync action $action failed: $e');
 
         final errStr = e.toString().toLowerCase();
         final isNetwork = errStr.contains('socket') ||
@@ -699,7 +856,7 @@ class OfflineSyncService extends ChangeNotifier {
           if (retries >= 5) {
             _hasSyncErrors = true;
             _lastSyncErrorMessage = 'Action $action failed on ${itemOrderId ?? itemBillId ?? "item"}: $e';
-            debugPrint('[OfflineSyncService] Action $action for entity $itemOrderId/$itemBillId reached $retries retries: $e');
+            AppLogger.error('[OfflineSyncService] Action $action for entity $itemOrderId/$itemBillId reached $retries retries: $e');
           }
         }
 
@@ -711,7 +868,7 @@ class OfflineSyncService extends ChangeNotifier {
       }
     }
 
-    _queue = remaining;
+    _queue.removeWhere((item) => succeededItemIds.contains(item['id']));
     if (_queue.isEmpty) {
       _hasSyncErrors = false;
     }
@@ -736,12 +893,125 @@ class OfflineSyncService extends ChangeNotifier {
         final orderData = Map<String, dynamic>.from(payload['order'] as Map);
         final itemsData = (payload['items'] as List).cast<Map<String, dynamic>>();
 
-        // Atomic RPC guarantees header & items commit together in one transaction.
-        // If RPC fails, this re-throws to remain in the queue rather than partially wiping items.
-        await client.rpc('save_order_transaction', params: {
-          'p_order': orderData,
-          'p_items': itemsData,
-        }).timeout(const Duration(seconds: 15));
+        try {
+          // Atomic RPC guarantees header & items commit together in one transaction.
+          await client.rpc('save_order_transaction', params: {
+            'p_order': orderData,
+            'p_items': itemsData,
+          }).timeout(const Duration(seconds: 15));
+        } catch (e) {
+          final errStr = e.toString().toLowerCase();
+          if (errStr.contains('orders_order_number_key') ||
+              errStr.contains('duplicate key value violates unique constraint') ||
+              errStr.contains('23505')) {
+            // First: check if this order already exists in Supabase by ID
+            final oId = orderData['id'] as String?;
+            if (oId != null && oId.isNotEmpty) {
+              try {
+                final existingOrder = await client
+                    .from('orders')
+                    .select('id, order_number')
+                    .eq('id', oId)
+                    .maybeSingle()
+                    .timeout(const Duration(seconds: 4));
+                if (existingOrder != null && existingOrder['id'] != null) {
+                  // Order already exists in Supabase — update its status and succeed!
+                  await client.from('orders').update({
+                    'status': orderData['status'] ?? 'COMPLETED',
+                    'updated_at': DateTime.now().toUtc().toIso8601String(),
+                  }).eq('id', oId);
+                  break;
+                }
+              } catch (_) {}
+            }
+
+            // Real order_number collision: query Supabase directly for the true max sequence today
+            final bizDate = computeBusinessDate();
+            final dd = bizDate.day.toString().padLeft(2, '0');
+            final mm = bizDate.month.toString().padLeft(2, '0');
+            final prefix = '$dd$mm';
+            final cutoff = DateTime(bizDate.year, bizDate.month, bizDate.day, 3);
+            final cutoffIso = cutoff.toUtc().toIso8601String();
+
+            int maxSeq = 0;
+            try {
+              final results = await Future.wait([
+                client.from('orders').select('order_number').gte('created_at', cutoffIso).timeout(const Duration(seconds: 4)),
+                client.from('bills').select('bill_number').gte('created_at', cutoffIso).timeout(const Duration(seconds: 4)),
+              ]);
+              for (final row in (results[0] as List)) {
+                final oNum = (row['order_number'] as String? ?? '').trim();
+                if (oNum.startsWith('$prefix-')) {
+                  final parts = oNum.split('-');
+                  if (parts.length >= 2) {
+                    final n = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), ''));
+                    if (n != null && n > maxSeq) maxSeq = n;
+                  }
+                }
+              }
+              for (final row in (results[1] as List)) {
+                final bNum = (row['bill_number'] as String? ?? '').trim();
+                if (bNum.startsWith('$prefix-')) {
+                  final parts = bNum.split('-');
+                  if (parts.length >= 2) {
+                    final n = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), ''));
+                    if (n != null && n > maxSeq) maxSeq = n;
+                  }
+                }
+              }
+            } catch (_) {}
+
+            // Consult local bills and SharedPreferences floor
+            for (final b in LocalStorageService().getBills()) {
+              final bNum = b.billNumber.trim();
+              if (bNum.startsWith('$prefix-')) {
+                final parts = bNum.split('-');
+                if (parts.length >= 2) {
+                  final n = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), ''));
+                  if (n != null && n > maxSeq) maxSeq = n;
+                }
+              }
+            }
+            final term = (orderData['terminal_prefix'] as String? ?? _terminalPrefix).trim().toUpperCase();
+            final cleanTerm = term.isEmpty ? 'A' : term;
+            final prefs = await SharedPreferences.getInstance();
+            final prefSeq = prefs.getInt('${_prefBillSeqKey}_$cleanTerm') ?? 0;
+            if (prefSeq > maxSeq) maxSeq = prefSeq;
+
+            final newSeq = maxSeq + 1;
+            final newOrderNumber = '$prefix-$cleanTerm${newSeq.toString().padLeft(3, '0')}';
+            await commitBillSequence(newSeq, null, cleanTerm);
+
+            orderData['order_number'] = newOrderNumber;
+            payload['order'] = orderData;
+
+            // Propagate the unique number to any matching bill in the sync queue and local storage
+            if (oId != null && oId.isNotEmpty) {
+              for (final q in _queue) {
+                final p = q['payload'] as Map<String, dynamic>?;
+                if (p != null) {
+                  final bMap = p['bill'] as Map<String, dynamic>?;
+                  if (bMap != null && (bMap['order_id'] == oId || bMap['order_number'] == orderData['order_number'])) {
+                    bMap['order_number'] = newOrderNumber;
+                    bMap['bill_number'] = newOrderNumber;
+                  }
+                }
+              }
+            }
+
+            // Retry saving order with newly assigned unique number
+            await client.rpc('save_order_transaction', params: {
+              'p_order': orderData,
+              'p_items': itemsData,
+            }).timeout(const Duration(seconds: 15));
+            break;
+          } else if (errStr.contains('table_already_occupied') ||
+              errStr.contains('idx_unique_active_dine_in_table')) {
+            debugPrint('[OfflineSync] Table occupied conflict on background replay: $e. Dropping stale offline save.');
+            break;
+          }
+          rethrow;
+        }
         break;
 
       case 'SAVE_BILL':
@@ -836,6 +1106,11 @@ class OfflineSyncService extends ChangeNotifier {
         if (effectivePm != null && effectivePm.isNotEmpty) {
           billData['payment_method'] = effectivePm;
         }
+        if (rawBill['created_by'] != null) {
+          billData['created_by'] = rawBill['created_by'];
+        } else if (client.auth.currentUser?.id != null) {
+          billData['created_by'] = client.auth.currentUser!.id;
+        }
 
         // Upsert bill preserving exact created_at, printed_at, bill_number
         try {
@@ -868,20 +1143,68 @@ class OfflineSyncService extends ChangeNotifier {
                   .select('bill_number')
                   .or('business_date.eq.$bDate,created_at.gte.$cutoffIso');
               int maxN = 0;
+              String existingTerm = _terminalPrefix;
               for (final row in (existingBills as List)) {
                 final bStr = row['bill_number']?.toString() ?? '';
                 final parts = bStr.split('-');
                 final numPart = parts.length > 1 ? parts.last : parts.first;
-                final n = int.tryParse(numPart);
-                if (n != null && n > maxN) maxN = n;
+                final digits = numPart.replaceAll(RegExp(r'[^0-9]'), '');
+                final n = int.tryParse(digits);
+                if (n != null && n > maxN) {
+                  maxN = n;
+                  final letters = numPart.replaceAll(RegExp(r'[^A-Z]'), '');
+                  if (letters.isNotEmpty) existingTerm = letters;
+                }
               }
               final now = DateTime.now();
               final dd = now.day.toString().padLeft(2, '0');
               final mm = now.month.toString().padLeft(2, '0');
-              billData['bill_number'] = '$dd$mm-${(maxN + 1).toString().padLeft(3, '0')}';
+              billData['bill_number'] = '$dd$mm-$existingTerm${(maxN + 1).toString().padLeft(3, '0')}';
               await client.from('bills').upsert(billData, onConflict: 'id');
-            } catch (_) {
-              await client.from('bills').upsert(billData, onConflict: 'id');
+            } catch (innerErr) {
+              AppLogger.error('[OfflineSyncService] Failed to assign next sequential bill number: $innerErr');
+              rethrow;
+            }
+          } else if (errStr.contains('23503') || errStr.contains('foreign key') || errStr.contains('bills_order_id_fkey')) {
+            // Foreign key auto-recovery: If parent order was never created/synced, create it and retry bill upsert
+            final ordId = billData['order_id']?.toString();
+            bool recovered = false;
+            if (ordId != null && ordId.isNotEmpty) {
+              try {
+                final ordType = OrderTypeExtension.resolveDbOrderType(rawBill['order_type']?.toString());
+                await client.from('orders').upsert({
+                  'id': ordId,
+                  'order_number': rawBill['order_number'] ?? billData['bill_number'],
+                  'order_type': ordType,
+                  'status': 'COMPLETED',
+                  'total_amount': billData['total_amount'] ?? 0.0,
+                  'subtotal': billData['subtotal'] ?? 0.0,
+                  'created_at': billData['created_at'],
+                  'completed_at': billData['printed_at'] ?? billData['created_at'],
+                }, onConflict: 'id');
+                await client.from('bills').upsert(billData, onConflict: 'id');
+                recovered = true;
+              } catch (_) {}
+            }
+            if (!recovered) {
+              try {
+                final bNum = billData['bill_number']?.toString();
+                if (bNum != null && bNum.isNotEmpty) {
+                  final existingOrder = await client
+                      .from('orders')
+                      .select('id')
+                      .eq('order_number', bNum)
+                      .maybeSingle();
+                  if (existingOrder != null && existingOrder['id'] != null) {
+                    billData['order_id'] = existingOrder['id'];
+                    await client.from('bills').upsert(billData, onConflict: 'id');
+                    recovered = true;
+                  }
+                }
+              } catch (_) {}
+            }
+            if (!recovered) {
+              rethrow;
             }
           } else {
             rethrow;
@@ -941,31 +1264,55 @@ class OfflineSyncService extends ChangeNotifier {
         if (orderId != null && orderId.isNotEmpty) {
           try {
             final fullBill = (payload['full_bill'] as Map?);
-            final rawOrdType = (fullBill?['order_type'] as String?)?.toUpperCase();
+            final rawOrdType = fullBill?['order_type']?.toString();
             final hasDelivAddr = (fullBill?['delivery_address'] as String?)?.trim().isNotEmpty ?? false;
-            final isDeliv = rawOrdType == 'DELIVERY' || hasDelivAddr;
-            final dbOrdType = isDeliv
-                ? 'DELIVERY'
-                : (rawOrdType == 'PARCEL'
-                    ? 'PARCEL'
-                    : (rawOrdType == 'WALKIN' || rawOrdType == 'TAKE_AWAY'
-                        ? 'WALKIN'
-                        : ((fullBill?['table_display'] as String?)?.trim().isNotEmpty ?? false ? 'DINE_IN' : null)));
+            final dbOrdType = OrderTypeExtension.resolveDbOrderType(rawOrdType, hasDelivAddr: hasDelivAddr);
 
             final ordUpsert = <String, dynamic>{
               'id': orderId,
               'status': 'COMPLETED',
+              'order_type': dbOrdType,
               'total_amount': fullBill?['total_amount'] ?? 0.0,
               'subtotal': fullBill?['subtotal'] ?? 0.0,
             };
             if (fullBill?['order_number'] != null) {
               ordUpsert['order_number'] = fullBill!['order_number'];
             }
-            if (dbOrdType != null) {
-              ordUpsert['order_type'] = dbOrdType;
+            if (fullBill?['customer_name'] != null) {
+              ordUpsert['customer_name'] = fullBill!['customer_name'];
+            }
+            if (fullBill?['customer_phone'] != null) {
+              ordUpsert['customer_phone'] = fullBill!['customer_phone'];
+            }
+            if (fullBill?['table_display'] != null) {
+              ordUpsert['table_display'] = fullBill!['table_display'];
             }
             await client.from('orders').upsert(ordUpsert, onConflict: 'id');
-          } catch (_) {}
+          } catch (e) {
+            final err = e.toString().toLowerCase();
+            if (err.contains('orders_order_number_key') || err.contains('unique constraint')) {
+              try {
+                final fullBill = (payload['full_bill'] as Map?);
+                final oNum = fullBill?['order_number'];
+                if (oNum != null) {
+                  final existing = await client
+                      .from('orders')
+                      .select('id')
+                      .eq('order_number', oNum)
+                      .maybeSingle();
+                  if (existing != null && existing['id'] != null) {
+                    final existingId = existing['id'] as String;
+                    if (payload['full_bill'] is Map) {
+                      (payload['full_bill'] as Map)['order_id'] = existingId;
+                    }
+                    if (payload['bill_updates'] is Map) {
+                      (payload['bill_updates'] as Map)['order_id'] = existingId;
+                    }
+                  }
+                }
+              } catch (_) {}
+            }
+          }
         }
 
         // 1. Upsert complete bill if provided, otherwise apply updates
@@ -1001,7 +1348,27 @@ class OfflineSyncService extends ChangeNotifier {
               billMap['upi_amount'] = 0.0;
             }
           }
-          await client.from('bills').upsert(billMap, onConflict: 'id');
+          try {
+            await client.from('bills').upsert(billMap, onConflict: 'id');
+          } catch (e) {
+            final errStr = e.toString().toLowerCase();
+            if (errStr.contains('bills_order_id_key')) {
+              try {
+                final existingBillByOrder = await client
+                    .from('bills')
+                    .select('id, bill_number')
+                    .eq('order_id', billMap['order_id'])
+                    .maybeSingle();
+                if (existingBillByOrder != null) {
+                  billMap['id'] = existingBillByOrder['id'];
+                  billMap['bill_number'] = existingBillByOrder['bill_number'];
+                  await client.from('bills').upsert(billMap, onConflict: 'id');
+                }
+              } catch (_) {}
+            } else {
+              rethrow;
+            }
+          }
         } else if (billUpdates.isNotEmpty) {
           final cleanUpdates = Map<String, dynamic>.from(billUpdates);
           cleanUpdates.remove('parcel_charge');
@@ -1027,7 +1394,53 @@ class OfflineSyncService extends ChangeNotifier {
               cleanUpdates['upi_amount'] = 0.0;
             }
           }
-          await client.from('bills').update(cleanUpdates).eq('id', billId);
+
+          // Self-healing check: Verify whether the bill row exists in Supabase.
+          // If the bill was never pushed, update() will silently affect 0 rows.
+          // In that case, recover the full bill from LocalStorageService and upsert it!
+          final billCheck = await client.from('bills').select('id').eq('id', billId).maybeSingle();
+          if (billCheck == null) {
+            final localBill = LocalStorageService().getBills().where((b) => b.id == billId || (orderId != null && b.orderId == orderId)).firstOrNull;
+            if (localBill != null) {
+              final fullMap = Map<String, dynamic>.from(localBill.toJson());
+              fullMap.addAll(cleanUpdates);
+              fullMap.remove('parcel_charge');
+              fullMap.remove('bill_items');
+              fullMap.remove('payments');
+              fullMap.remove('order_number');
+              fullMap.remove('order_type');
+              fullMap.remove('customer_name');
+              fullMap.remove('customer_phone');
+              fullMap.remove('delivery_address');
+              fullMap.remove('delivery_notes');
+              fullMap.remove('table_display');
+              await client.from('bills').upsert(fullMap, onConflict: 'id');
+
+              if (localBill.items.isNotEmpty) {
+                final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+                final itemsData = localBill.items.map((i) {
+                  final trimmedPid = i.productId?.trim();
+                  final pid = (trimmedPid != null && trimmedPid.isNotEmpty && !trimmedPid.startsWith('CUSTOM') && uuidRegex.hasMatch(trimmedPid)) ? trimmedPid : null;
+                  final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10) ? i.shopId.trim() : '11111111-1111-1111-1111-111111111101';
+                  return {
+                    'id': i.id,
+                    'bill_id': billId,
+                    'shop_id': sid,
+                    'product_id': pid,
+                    'product_name': i.productName,
+                    'quantity': i.quantity,
+                    'unit_price': i.unitPrice,
+                    'subtotal': i.subtotal,
+                  };
+                }).toList();
+                await client.from('bill_items').upsert(itemsData, onConflict: 'id');
+              }
+            } else {
+              await client.from('bills').upsert(cleanUpdates, onConflict: 'id');
+            }
+          } else {
+            await client.from('bills').update(cleanUpdates).eq('id', billId);
+          }
         }
 
         // 2. Upsert bill items if provided
@@ -1116,31 +1529,23 @@ class OfflineSyncService extends ChangeNotifier {
         final orderId = payload['order_id'] as String?;
         final billMap = payload['bill'] != null ? Map<String, dynamic>.from(payload['bill'] as Map) : null;
         if (orderId != null && orderId.isNotEmpty) {
+          Map<String, dynamic>? ordUpsert;
           try {
             // Phase 6 Self-Contained Close: Ensure order exists in orders table so foreign key constraint is satisfied
-            final rawOrdType = (billMap?['order_type'] as String?)?.toUpperCase();
+            final rawOrdType = billMap?['order_type']?.toString();
             final hasDelivAddr = (billMap?['delivery_address'] as String?)?.trim().isNotEmpty ?? false;
-            final isDeliv = rawOrdType == 'DELIVERY' || hasDelivAddr;
-            final dbOrdType = isDeliv
-                ? 'DELIVERY'
-                : (rawOrdType == 'PARCEL'
-                    ? 'PARCEL'
-                    : (rawOrdType == 'WALKIN' || rawOrdType == 'TAKE_AWAY'
-                        ? 'WALKIN'
-                        : ((billMap?['table_display'] as String?)?.trim().isNotEmpty ?? false ? 'DINE_IN' : null)));
+            final dbOrdType = OrderTypeExtension.resolveDbOrderType(rawOrdType, hasDelivAddr: hasDelivAddr);
 
-            final ordUpsert = <String, dynamic>{
+            ordUpsert = <String, dynamic>{
               'id': orderId,
               'status': 'COMPLETED',
+              'order_type': dbOrdType,
               'completed_at': DateTime.now().toUtc().toIso8601String(),
               'total_amount': billMap?['total_amount'] ?? 0.0,
               'subtotal': billMap?['subtotal'] ?? 0.0,
             };
             if (billMap?['order_number'] != null && billMap!['order_number'].toString().isNotEmpty) {
               ordUpsert['order_number'] = billMap['order_number'];
-            }
-            if (dbOrdType != null) {
-              ordUpsert['order_type'] = dbOrdType;
             }
             if (billMap?['customer_name'] != null) {
               ordUpsert['customer_name'] = billMap!['customer_name'];
@@ -1152,7 +1557,72 @@ class OfflineSyncService extends ChangeNotifier {
               ordUpsert['table_display'] = billMap!['table_display'];
             }
             await client.from('orders').upsert(ordUpsert, onConflict: 'id');
-          } catch (_) {
+          } catch (e) {
+            final err = e.toString().toLowerCase();
+            if (err.contains('orders_order_number_key') || err.contains('unique constraint')) {
+              try {
+                final oNum = billMap?['order_number'];
+                if (oNum != null && oNum.toString().isNotEmpty) {
+                  final existing = await client
+                      .from('orders')
+                      .select('id')
+                      .eq('order_number', oNum)
+                      .maybeSingle();
+                  if (existing != null && existing['id'] != null) {
+                    final existingId = existing['id'] as String;
+                    if (existingId == orderId) {
+                      // It's this same order already saved
+                    } else {
+                      // Two different orders collided on the same number!
+                      // Find next unique number instead of hijacking the wrong order ID!
+                      final bizDate = computeBusinessDate();
+                      final dd = bizDate.day.toString().padLeft(2, '0');
+                      final mm = bizDate.month.toString().padLeft(2, '0');
+                      final prefix = '$dd$mm';
+                      final cutoff = DateTime(bizDate.year, bizDate.month, bizDate.day, 3);
+                      final cutoffIso = cutoff.toUtc().toIso8601String();
+
+                      int maxSeq = 0;
+                      try {
+                        final existingOrders = await client
+                            .from('orders')
+                            .select('order_number')
+                            .gte('created_at', cutoffIso);
+                        for (final row in (existingOrders as List)) {
+                          final numStr = (row['order_number'] as String? ?? '').trim();
+                          if (numStr.startsWith('$prefix-')) {
+                            final parts = numStr.split('-');
+                            if (parts.length >= 2) {
+                              final n = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), ''));
+                              if (n != null && n > maxSeq) maxSeq = n;
+                            }
+                          }
+                        }
+                      } catch (_) {}
+
+                      final newSeq = maxSeq + 1;
+                      final term = (billMap?['terminal_prefix'] as String? ?? _terminalPrefix).trim().toUpperCase();
+                      final cleanTerm = term.isEmpty ? 'A' : term;
+                      final newNum = '$prefix-$cleanTerm${newSeq.toString().padLeft(3, '0')}';
+                      await commitBillSequence(newSeq, null, cleanTerm);
+
+                      if (billMap != null) {
+                        billMap['order_number'] = newNum;
+                        billMap['bill_number'] = newNum;
+                      }
+                      if (ordUpsert != null) {
+                        ordUpsert['order_number'] = newNum;
+                        await client.from('orders').upsert(ordUpsert, onConflict: 'id');
+                      } else {
+                        await client.from('orders').update({
+                          'order_number': newNum,
+                        }).eq('id', orderId);
+                      }
+                    }
+                  }
+                }
+              } catch (_) {}
+            }
             try {
               await client.from('orders').update({
                 'status': 'COMPLETED',

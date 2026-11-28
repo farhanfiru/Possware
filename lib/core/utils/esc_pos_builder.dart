@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../../data/models/bill.dart';
 import '../../data/models/bill_item.dart';
+import '../services/restaurant_settings_service.dart';
 import 'formatters.dart';
 import 'shop_registry.dart';
 
@@ -196,23 +197,46 @@ class EscPosBuilder {
   // High-Level Receipt Templates
   // --------------------------------------------------------------------------
 
-  /// Build standard customer bill
+  /// Build standard customer bill with configurable restaurant name, phone, address & footer
   static List<int> buildBillTicket(
     Bill bill, {
     required bool is58mm,
-    String restaurantName = 'CFC FOOD COURT',
+    String? restaurantName,
+    String? phone,
+    String? address,
+    String? tagline,
+    String? footerMessage,
   }) {
     final builder = EscPosBuilder(is58mm: is58mm);
     builder.init();
 
+    final store = RestaurantSettingsService().settings;
+    final effectiveName = (restaurantName != null && restaurantName.trim().isNotEmpty)
+        ? restaurantName.trim()
+        : store.restaurantName;
+    final effectivePhone = (phone != null && phone.trim().isNotEmpty) ? phone.trim() : store.phone;
+    final effectiveAddress = (address != null && address.trim().isNotEmpty) ? address.trim() : store.address;
+    final effectiveTagline = (tagline != null && tagline.trim().isNotEmpty) ? tagline.trim() : store.tagline;
+    final effectiveFooter = (footerMessage != null && footerMessage.trim().isNotEmpty)
+        ? footerMessage.trim()
+        : store.footerMessage;
+
     // 1. Restaurant Header
     builder.text(
-      restaurantName,
+      effectiveName,
       alignment: EscPosAlign.center,
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
     );
-    builder.text('Chembikkal Food Court & Dining', alignment: EscPosAlign.center);
+    if (effectiveTagline.isNotEmpty) {
+      builder.text(effectiveTagline, alignment: EscPosAlign.center);
+    }
+    if (effectiveAddress.isNotEmpty) {
+      builder.text(effectiveAddress, alignment: EscPosAlign.center);
+    }
+    if (effectivePhone.isNotEmpty) {
+      builder.text('Ph: $effectivePhone', alignment: EscPosAlign.center, isBold: true);
+    }
     builder.doubleHr();
 
     // 2. Bill Meta
@@ -300,7 +324,201 @@ class EscPosBuilder {
     }
 
     builder.feed(1);
-    builder.text('*** THANK YOU! VISIT AGAIN ***', alignment: EscPosAlign.center);
+    builder.text(effectiveFooter, alignment: EscPosAlign.center, isBold: true);
+    builder.cut();
+
+    return builder.bytes;
+  }
+
+  /// Build Kitchen Order Ticket (KOT)
+  static List<int> buildKotTicket({
+    required bool is58mm,
+    required String orderNumber,
+    String? tableName,
+    String? orderType,
+    required List<dynamic> items,
+    DateTime? timestamp,
+    String? notes,
+    bool isRunningOrder = false,
+  }) {
+    final builder = EscPosBuilder(is58mm: is58mm);
+    builder.init();
+
+    // 1. Header
+    builder.text(
+      isRunningOrder ? '*** RUNNING KOT (ADD-ON) ***' : '*** KITCHEN ORDER TICKET ***',
+      alignment: EscPosAlign.center,
+      isBold: true,
+      textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
+    );
+    builder.doubleHr();
+
+    // 2. KOT Meta
+    final time = timestamp ?? DateTime.now();
+    final dateStr = Formatters.formatDate(time);
+    final timeStr = Formatters.formatTime(time);
+
+    builder.row2(
+      isRunningOrder ? 'KOT: #$orderNumber (ADD-ON)' : 'KOT: #$orderNumber',
+      '$dateStr $timeStr',
+      isBold: true,
+    );
+    if (tableName != null && tableName.trim().isNotEmpty && tableName != 'N/A') {
+      builder.text('TABLE: ${tableName.trim().toUpperCase()}', isBold: true, textSize: EscPosSize.doubleHeight);
+    }
+    builder.row2('Order Type:', orderType ?? 'Dine In', isBold: true);
+
+    builder.hr();
+
+    // 3. Items Header
+    builder.row2('QTY', isRunningOrder ? 'NEW ADD-ON ITEMS' : 'ITEM DESCRIPTION', isBold: true);
+    builder.hr(ch: '-');
+
+    // 4. Items List (Big, clear font for kitchen staff)
+    for (final dynamic item in items) {
+      final String name = (item.productName as String? ?? 'Item').trim();
+      final int qty = (item.quantity as num?)?.toInt() ?? 1;
+      builder.row2(isRunningOrder ? '  +$qty x ' : '  $qty x ', name, isBold: true);
+    }
+
+    builder.hr();
+
+    if (isRunningOrder) {
+      builder.text('*** PREPARE NEW ITEMS ONLY ***', alignment: EscPosAlign.center, isBold: true);
+      builder.text('DO NOT RE-COOK PREVIOUS ITEMS', alignment: EscPosAlign.center, isBold: true);
+      builder.hr();
+    }
+
+    // 5. Special Notes (if any)
+    if (notes != null && notes.trim().isNotEmpty) {
+      builder.text('SPECIAL INSTRUCTIONS:', isBold: true);
+      builder.text(notes.trim(), isBold: true);
+      builder.hr();
+    }
+
+    builder.feed(2);
+    builder.cut();
+
+    return builder.bytes;
+  }
+
+  /// Build Kitchen Order Ticket Cancellation (Full Order Cancelled)
+  static List<int> buildKotCancellationTicket({
+    required bool is58mm,
+    required String orderNumber,
+    String? tableName,
+    String? orderType,
+    required List<dynamic> items,
+    DateTime? timestamp,
+    String? reason,
+  }) {
+    final builder = EscPosBuilder(is58mm: is58mm);
+    builder.init();
+
+    // 1. Alert Header
+    builder.text(
+      '*** ORDER CANCELLED ***',
+      alignment: EscPosAlign.center,
+      isBold: true,
+      textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
+    );
+    builder.text(
+      '*** STOP PREPARATION ***',
+      alignment: EscPosAlign.center,
+      isBold: true,
+    );
+    builder.doubleHr();
+
+    // 2. KOT Meta
+    final time = timestamp ?? DateTime.now();
+    final dateStr = Formatters.formatDate(time);
+    final timeStr = Formatters.formatTime(time);
+
+    builder.row2('CANCELLED KOT: #$orderNumber', '$dateStr $timeStr', isBold: true);
+    if (tableName != null && tableName.trim().isNotEmpty && tableName != 'N/A') {
+      builder.text('TABLE: ${tableName.trim().toUpperCase()}', isBold: true, textSize: EscPosSize.doubleHeight);
+    }
+    builder.row2('Order Type:', orderType ?? 'Dine In', isBold: true);
+    builder.hr();
+
+    // 3. Cancelled Items List
+    builder.row2('QTY', 'CANCELLED ITEMS (VOID)', isBold: true);
+    builder.hr(ch: '-');
+
+    for (final dynamic item in items) {
+      final String name = (item.productName as String? ?? 'Item').trim();
+      final int qty = (item.quantity as num?)?.toInt() ?? 1;
+      builder.row2('  [VOID] $qty x ', name, isBold: true);
+    }
+
+    builder.hr();
+    builder.text('*** DO NOT PREPARE / DISCARD ***', alignment: EscPosAlign.center, isBold: true);
+    builder.text('THIS ORDER WAS CANCELLED BY POS', alignment: EscPosAlign.center, isBold: true);
+    if (reason != null && reason.trim().isNotEmpty) {
+      builder.text('Reason: ${reason.trim()}', alignment: EscPosAlign.center);
+    }
+    builder.hr();
+
+    builder.feed(2);
+    builder.cut();
+
+    return builder.bytes;
+  }
+
+  /// Build KOT Add-On Item Cancellation (Specific items reduced or removed from running order)
+  static List<int> buildKotItemCancellationTicket({
+    required bool is58mm,
+    required String orderNumber,
+    String? tableName,
+    String? orderType,
+    required List<dynamic> cancelledItems,
+    DateTime? timestamp,
+  }) {
+    final builder = EscPosBuilder(is58mm: is58mm);
+    builder.init();
+
+    // 1. Alert Header
+    builder.text(
+      '*** ITEM CANCELLED ***',
+      alignment: EscPosAlign.center,
+      isBold: true,
+      textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
+    );
+    builder.text(
+      '*** DO NOT PREPARE REMOVED ITEMS ***',
+      alignment: EscPosAlign.center,
+      isBold: true,
+    );
+    builder.doubleHr();
+
+    // 2. Meta
+    final time = timestamp ?? DateTime.now();
+    final dateStr = Formatters.formatDate(time);
+    final timeStr = Formatters.formatTime(time);
+
+    builder.row2('KOT: #$orderNumber (CANCELLED)', '$dateStr $timeStr', isBold: true);
+    if (tableName != null && tableName.trim().isNotEmpty && tableName != 'N/A') {
+      builder.text('TABLE: ${tableName.trim().toUpperCase()}', isBold: true, textSize: EscPosSize.doubleHeight);
+    }
+    builder.row2('Order Type:', orderType ?? 'Dine In', isBold: true);
+    builder.hr();
+
+    // 3. Removed Items
+    builder.row2('QTY', 'REMOVED / CANCELLED ITEMS', isBold: true);
+    builder.hr(ch: '-');
+
+    for (final dynamic item in cancelledItems) {
+      final String name = (item.productName as String? ?? 'Item').trim();
+      final int qty = (item.quantity as num?)?.toInt() ?? 1;
+      builder.row2('  -$qty x ', name, isBold: true);
+    }
+
+    builder.hr();
+    builder.text('*** STOP PREPARATION FOR ABOVE ITEMS ***', alignment: EscPosAlign.center, isBold: true);
+    builder.text('REMOVED FROM RUNNING ORDER', alignment: EscPosAlign.center, isBold: true);
+    builder.hr();
+
+    builder.feed(2);
     builder.cut();
 
     return builder.bytes;
@@ -316,7 +534,7 @@ class EscPosBuilder {
     builder.init();
 
     builder.text(
-      'CHEMBIKKAL FOOD COURT',
+      'POSWARE POS',
       alignment: EscPosAlign.center,
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,

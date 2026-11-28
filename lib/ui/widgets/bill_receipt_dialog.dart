@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/services/restaurant_settings_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/receipt_printer.dart';
 import '../../core/utils/shop_registry.dart';
 import '../../data/models/bill.dart';
 import '../../data/models/bill_item.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
 import 'payment_dialog.dart';
 
-class BillReceiptDialog extends StatelessWidget {
+class BillReceiptDialog extends StatefulWidget {
   final Bill bill;
   final bool showEditButton;
 
@@ -19,10 +22,63 @@ class BillReceiptDialog extends StatelessWidget {
     this.showEditButton = false,
   });
 
+  @override
+  State<BillReceiptDialog> createState() => _BillReceiptDialogState();
+}
+
+class _BillReceiptDialogState extends State<BillReceiptDialog> {
+  static final Map<String, String> _staffNameCache = {};
+  String? _resolvedStaffName;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveStaffName();
+  }
+
+  Future<void> _resolveStaffName() async {
+    final staffId = widget.bill.createdBy;
+    if (staffId == null || staffId.trim().isEmpty) return;
+
+    if (_staffNameCache.containsKey(staffId)) {
+      if (mounted) setState(() => _resolvedStaffName = _staffNameCache[staffId]);
+      return;
+    }
+
+    try {
+      final auth = Provider.of<AuthProvider?>(context, listen: false);
+      if (auth?.currentUser?.id == staffId && auth?.profile?.fullName != null) {
+        final name = auth!.profile!.fullName;
+        _staffNameCache[staffId] = name;
+        if (mounted) setState(() => _resolvedStaffName = name);
+        return;
+      }
+
+      final res = await Supabase.instance.client
+          .from('profiles')
+          .select('full_name, email')
+          .eq('id', staffId)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 4));
+
+      if (res != null) {
+        final name = (res['full_name'] as String?)?.trim();
+        final email = (res['email'] as String?)?.trim();
+        final resolved = (name != null && name.isNotEmpty)
+            ? name
+            : ((email != null && email.isNotEmpty) ? email.split('@').first : 'Staff');
+        _staffNameCache[staffId] = resolved;
+        if (mounted) setState(() => _resolvedStaffName = resolved);
+      }
+    } catch (_) {
+      // Keep null or fallback gracefully
+    }
+  }
+
   Widget _buildPaymentBadge(Bill bill) {
     if (!bill.isPaid) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
         decoration: BoxDecoration(
           color: const Color(0xFFFFF3E0),
           borderRadius: BorderRadius.circular(6),
@@ -68,7 +124,7 @@ class BillReceiptDialog extends StatelessWidget {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(6),
@@ -87,6 +143,7 @@ class BillReceiptDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bill = widget.bill;
     final pos = Provider.of<PosProvider?>(context, listen: false);
 
     // Resolve split cash & gpay amounts
@@ -112,10 +169,9 @@ class BillReceiptDialog extends StatelessWidget {
     final isLandscape = mq.orientation == Orientation.landscape || mq.size.width > mq.size.height;
     final isCompactHeight = isLandscape || screenHeight < 700;
 
-    // Strict landscape height limit: exactly 420px max in landscape so buttons are guaranteed to fit with huge margins
     final dialogHeight = isLandscape
         ? (screenHeight * 0.72).clamp(340.0, 420.0)
-        : (screenHeight * 0.70).clamp(460.0, 680.0);
+        : (screenHeight * 0.72).clamp(480.0, 700.0);
 
     return Dialog(
       backgroundColor: AppTheme.surface,
@@ -127,11 +183,11 @@ class BillReceiptDialog extends StatelessWidget {
         vertical: isLandscape ? 12 : 24,
       ),
       child: SizedBox(
-        width: 440,
+        width: 450,
         height: dialogHeight,
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: 16,
+            horizontal: 18,
             vertical: isCompactHeight ? 12 : 16,
           ),
           child: Column(
@@ -140,8 +196,8 @@ class BillReceiptDialog extends StatelessWidget {
               // Top Circular Icon (Blue Receipt Icon)
               Center(
                 child: Container(
-                  width: isCompactHeight ? 36 : 48,
-                  height: isCompactHeight ? 36 : 48,
+                  width: isCompactHeight ? 36 : 46,
+                  height: isCompactHeight ? 36 : 46,
                   decoration: const BoxDecoration(
                     color: Color(0xFFE3F2FD),
                     shape: BoxShape.circle,
@@ -149,7 +205,7 @@ class BillReceiptDialog extends StatelessWidget {
                   child: Icon(
                     Icons.receipt_long_rounded,
                     color: const Color(0xFF1976D2),
-                    size: isCompactHeight ? 20 : 26,
+                    size: isCompactHeight ? 20 : 25,
                   ),
                 ),
               ),
@@ -160,28 +216,29 @@ class BillReceiptDialog extends StatelessWidget {
                 child: Text(
                   'Bill Details',
                   style: TextStyle(
-                    fontSize: isCompactHeight ? 15 : 18,
-                    fontWeight: FontWeight.bold,
+                    fontSize: isCompactHeight ? 16 : 19,
+                    fontWeight: FontWeight.w800,
                     color: AppTheme.textPrimary,
+                    letterSpacing: -0.3,
                   ),
                 ),
               ),
-              const SizedBox(height: 1),
+              const SizedBox(height: 2),
 
               // Subtitle: "Bill #..."
               Center(
                 child: Text(
-                  'Bill #${bill.displayBillNumber}${bill.currentVersion > 1 ? ' • Version ${bill.currentVersion}' : ''}',
+                  'Bill #${bill.displayBillNumber}${bill.currentVersion > 1 ? ' • Rev ${bill.currentVersion}' : ''}',
                   style: TextStyle(
-                    fontSize: isCompactHeight ? 11.5 : 13,
+                    fontSize: isCompactHeight ? 12 : 13.5,
                     color: AppTheme.textSecondary,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               SizedBox(height: isCompactHeight ? 8 : 12),
 
-              // Scrollable Details Card Container (Expanded guarantees buttons stay pinned inside the white card!)
+              // Scrollable Details Card Container
               Expanded(
                 child: Container(
                   decoration: BoxDecoration(
@@ -193,356 +250,469 @@ class BillReceiptDialog extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                     child: SingleChildScrollView(
                       physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(15),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                        // Date & Time Row
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Date & Time:',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            Flexible(
-                              child: Text(
-                                Formatters.formatDateTime(bill.printedAt ?? bill.createdAt),
-                                textAlign: TextAlign.right,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
+                          // Restaurant Brand & Contact Header
+                          ListenableBuilder(
+                            listenable: RestaurantSettingsService(),
+                            builder: (context, _) {
+                              final store = RestaurantSettingsService();
+                              return Column(
+                                children: [
+                                  Text(
+                                    store.restaurantName.toUpperCase(),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 0.6,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                  if (store.tagline.isNotEmpty) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      store.tagline,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontStyle: FontStyle.italic,
+                                        fontWeight: FontWeight.w500,
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                  if (store.phone.isNotEmpty || store.address.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      [if (store.phone.isNotEmpty) 'Ph: ${store.phone}', if (store.address.isNotEmpty) store.address].join(' • '),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 9),
+                                    child: Divider(height: 1, color: AppTheme.surfaceBorder),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
 
-                        // Payment Mode Row
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Payment Mode:',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            _buildPaymentBadge(bill),
-                          ],
-                        ),
-
-                        // Order Type
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Order Type:',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            Text(
-                              bill.orderType ?? 'Dine In',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        // Dining Table (only for Dine In)
-                        if (bill.orderType?.toLowerCase() == 'dine in' &&
-                            bill.tableDisplay != null &&
-                            bill.tableDisplay!.isNotEmpty &&
-                            bill.tableDisplay != 'N/A') ...[
-                          const SizedBox(height: 8),
+                          // Date & Time Row
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text(
-                                'Dining Table:',
+                                'Date & Time:',
                                 style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppTheme.textSecondary,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 13,
+                                  color: Color(0xFF475569),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  Formatters.formatDateTime(bill.printedAt ?? bill.createdAt),
+                                  textAlign: TextAlign.right,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 9),
+
+                          // Payment Mode Row
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Payment Mode:',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF475569),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              _buildPaymentBadge(bill),
+                            ],
+                          ),
+                          const SizedBox(height: 9),
+
+                          // Order Type
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Order Type:',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF475569),
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               Text(
-                                bill.tableDisplay!,
+                                bill.orderType ?? 'Dine In',
                                 style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
                                   color: AppTheme.textPrimary,
                                 ),
                               ),
                             ],
                           ),
-                        ],
 
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 10),
-                          child: Divider(height: 1, color: AppTheme.surfaceBorder),
-                        ),
-
-                        // Items List Grouped by Shop
-                        () {
-                          final Map<String, List<BillItem>> itemsByShop = {};
-                          for (final item in bill.items) {
-                            final sName = ShopRegistry.resolve(item.shopId, item.shopName);
-                            itemsByShop.putIfAbsent(sName, () => []).add(item);
-                          }
-
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: itemsByShop.entries.map((shopEntry) {
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Shop Header Section
-                                  Container(
-                                    margin: const EdgeInsets.only(top: 8, bottom: 4),
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF1F5F9),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.storefront_rounded,
-                                          size: 13,
-                                          color: AppTheme.primary,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          shopEntry.key.toUpperCase(),
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
-                                            color: AppTheme.primary,
-                                            letterSpacing: 0.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                          // Staff Name (Billed By)
+                          if (bill.createdBy != null && bill.createdBy!.isNotEmpty) ...[
+                            const SizedBox(height: 9),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Billed By:',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF475569),
+                                    fontWeight: FontWeight.w600,
                                   ),
-                                  // Items under this shop
-                                  ...shopEntry.value.map((item) {
-                                    return Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 3.5, horizontal: 2),
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.person_rounded, size: 14, color: AppTheme.primary),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _resolvedStaffName ??
+                                          (bill.createdBy!.length > 8
+                                              ? '${bill.createdBy!.substring(0, 8)}...'
+                                              : bill.createdBy!),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+
+                          // Customer Info (if available)
+                          if (bill.customerName != null && bill.customerName!.isNotEmpty) ...[
+                            const SizedBox(height: 9),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Customer:',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF475569),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  '${bill.customerName!} ${bill.customerPhone != null ? '(${bill.customerPhone})' : ''}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+
+                          // Dining Table (only for Dine In)
+                          if (bill.orderType?.toLowerCase() == 'dine in' &&
+                              bill.tableDisplay != null &&
+                              bill.tableDisplay!.isNotEmpty &&
+                              bill.tableDisplay != 'N/A') ...[
+                            const SizedBox(height: 9),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Dining Table:',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF475569),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  bill.tableDisplay!,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 11),
+                            child: Divider(height: 1, color: AppTheme.surfaceBorder),
+                          ),
+
+                          // Items List Grouped by Shop
+                          () {
+                            final Map<String, List<BillItem>> itemsByShop = {};
+                            for (final item in bill.items) {
+                              final sName = ShopRegistry.resolve(item.shopId, item.shopName);
+                              itemsByShop.putIfAbsent(sName, () => []).add(item);
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: itemsByShop.entries.map((shopEntry) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Shop Header Section
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 8, bottom: 5),
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
                                       child: Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  item.productName,
-                                                  style: const TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: AppTheme.textPrimary,
-                                                  ),
-                                                  maxLines: 2,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                                Text(
-                                                  '${item.quantity} × ${Formatters.currency(item.unitPrice)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    color: AppTheme.textSecondary,
-                                                    fontWeight: FontWeight.w500,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
+                                          const Icon(
+                                            Icons.storefront_rounded,
+                                            size: 13,
+                                            color: AppTheme.primary,
                                           ),
-                                          const SizedBox(width: 8),
+                                          const SizedBox(width: 5),
                                           Text(
-                                            Formatters.currency(item.subtotal),
+                                            shopEntry.key.toUpperCase(),
                                             style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.bold,
-                                              color: AppTheme.textPrimary,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppTheme.primary,
+                                              letterSpacing: 0.5,
                                             ),
                                           ),
                                         ],
                                       ),
-                                    );
-                                  }),
-                                ],
-                              );
-                            }).toList(),
-                          );
-                        }(),
+                                    ),
+                                    // Items under this shop
+                                    ...shopEntry.value.map((item) {
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    item.productName,
+                                                    style: const TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: AppTheme.textPrimary,
+                                                    ),
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                  Text(
+                                                    '${item.quantity} × ${Formatters.currency(item.unitPrice)}',
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: AppTheme.textSecondary,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              Formatters.currency(item.subtotal),
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                color: AppTheme.textPrimary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                );
+                              }).toList(),
+                            );
+                          }(),
 
-                        // Discount breakdown if present
-                        if (bill.discount > 0) ...[
-                          const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Subtotal:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                              Text(Formatters.currency(bill.subtotal),
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Discount:', style: TextStyle(fontSize: 12, color: Colors.green, fontWeight: FontWeight.w600)),
-                              Text('- ${Formatters.currency(bill.discount)}',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green)),
-                            ],
-                          ),
-                        ],
-
-                        // Extra charges (Parcel only if present)
-                        if (bill.parcelCharge > 0) ...[
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Parcel / Packing:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                              Text('+ ${Formatters.currency(bill.parcelCharge)}',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary)),
-                            ],
-                          ),
-                        ],
-
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 10),
-                          child: Divider(height: 1, color: AppTheme.surfaceBorder),
-                        ),
-
-                        // Total Amount Row
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Total Amount:',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.textPrimary,
-                              ),
+                          // Discount breakdown if present
+                          if (bill.discount > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Subtotal:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary)),
+                                Text(Formatters.currency(bill.subtotal),
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                              ],
                             ),
-                            Text(
-                              Formatters.currency(bill.totalAmount),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.textPrimary,
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Discount:', style: TextStyle(fontSize: 12.5, color: Colors.green, fontWeight: FontWeight.w700)),
+                                Text('- ${Formatters.currency(bill.discount)}',
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Colors.green)),
+                              ],
+                            ),
+                          ],
+
+                          // Extra charges (Parcel only if present)
+                          if (bill.parcelCharge > 0) ...[
+                            const SizedBox(height: 5),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Parcel / Packing:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary)),
+                                Text('+ ${Formatters.currency(bill.parcelCharge)}',
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
+                              ],
+                            ),
+                          ],
+
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 11),
+                            child: Divider(height: 1, color: AppTheme.surfaceBorder),
+                          ),
+
+                          // Total Amount Row
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Total Amount:',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                Formatters.currency(bill.totalAmount),
+                                style: const TextStyle(
+                                  fontSize: 17.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          // Split Details (if Split Payment)
+                          if (bill.isPaid && bill.paymentMethod.toUpperCase() == 'SPLIT') ...[
+                            const SizedBox(height: 5),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(
+                                  'Cash: ${Formatters.currency(cashAmt)}  •  GPay: ${Formatters.currency(gpayAmt)}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+
+                          // Unpaid Note & Quick Pay Option
+                          if (!bill.isPaid) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF8E1),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFFFE082), width: 0.9),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFFE65100)),
+                                  const SizedBox(width: 6),
+                                  const Expanded(
+                                    child: Text(
+                                      'Payment pending at Counter',
+                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFBF360C)),
+                                    ),
+                                  ),
+                                  if (pos != null)
+                                    InkWell(
+                                      onTap: () {
+                                        Navigator.pop(context);
+                                        showDialog(
+                                          context: context,
+                                          builder: (_) => PaymentDialog(bill: bill, posProvider: pos),
+                                        );
+                                      },
+                                      child: const Padding(
+                                        padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                        child: Text(
+                                          'Collect Now →',
+                                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTheme.primary),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ],
-                        ),
 
-                        // Split Details (if Split Payment)
-                        if (bill.isPaid && bill.paymentMethod.toUpperCase() == 'SPLIT') ...[
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(
-                                'Cash: ${Formatters.currency(cashAmt)}  •  GPay: ${Formatters.currency(gpayAmt)}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-
-                        // Unpaid Note & Quick Pay Option
-                        if (!bill.isPaid) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF8E1),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFFFE082), width: 0.9),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFFE65100)),
-                                const SizedBox(width: 6),
-                                const Expanded(
+                          // Edit Bill (if requested & unpaid)
+                          if (widget.showEditButton && !bill.isPaid && !bill.isCancelled && !bill.isRefunded) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: InkWell(
+                                onTap: () {
+                                  pos?.reopenBillForEdit(bill);
+                                  Navigator.pop(context);
+                                },
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                                   child: Text(
-                                    'Payment pending at Counter',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFBF360C)),
+                                    'Edit Bill in POS ✎',
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppTheme.primary),
                                   ),
-                                ),
-                                if (pos != null)
-                                  InkWell(
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      showDialog(
-                                        context: context,
-                                        builder: (_) => PaymentDialog(bill: bill, posProvider: pos),
-                                      );
-                                    },
-                                    child: const Padding(
-                                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                                      child: Text(
-                                        'Collect Now →',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-
-                        // Edit Bill (if requested & unpaid)
-                        if (showEditButton && !bill.isPaid && !bill.isCancelled && !bill.isRefunded) ...[
-                          const SizedBox(height: 6),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: InkWell(
-                              onTap: () {
-                                pos?.reopenBillForEdit(bill);
-                                Navigator.pop(context);
-                              },
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                                child: Text(
-                                  'Edit Bill in POS ✎',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
 
               SizedBox(height: isCompactHeight ? 8 : 12),
 
@@ -551,7 +721,7 @@ class BillReceiptDialog extends StatelessWidget {
                 children: [
                   Expanded(
                     child: SizedBox(
-                      height: isCompactHeight ? 40 : 44,
+                      height: isCompactHeight ? 40 : 46,
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppTheme.textPrimary,
@@ -560,10 +730,10 @@ class BillReceiptDialog extends StatelessWidget {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           elevation: 0,
                         ),
-                        icon: const Icon(Icons.print_outlined, size: 17),
+                        icon: const Icon(Icons.print_outlined, size: 18),
                         label: const Text(
                           'Print Bill',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
                         ),
                         onPressed: () async {
                           final messenger = ScaffoldMessenger.of(context);
@@ -584,7 +754,7 @@ class BillReceiptDialog extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: SizedBox(
-                      height: isCompactHeight ? 40 : 44,
+                      height: isCompactHeight ? 40 : 46,
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.primary,
@@ -595,7 +765,7 @@ class BillReceiptDialog extends StatelessWidget {
                         onPressed: () => Navigator.pop(context),
                         child: const Text(
                           'Close',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                     ),

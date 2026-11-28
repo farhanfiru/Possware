@@ -27,6 +27,7 @@ class Bill {
   final String? customerPhone;
   final String? deliveryAddress;
   final String? deliveryNotes;
+  final String? createdBy;
   final DateTime createdAt;
   final DateTime? printedAt;
   final List<BillItem> items;
@@ -57,6 +58,7 @@ class Bill {
     this.customerPhone,
     this.deliveryAddress,
     this.deliveryNotes,
+    this.createdBy,
     required this.createdAt,
     this.printedAt,
     this.items = const [],
@@ -156,7 +158,16 @@ class Bill {
     final trimmed = rawNumber.trim();
     if (trimmed.isEmpty) return '$prefix-001';
 
-    // Already in standard format: 2910-001
+    // Already in standard format with terminal code: e.g. 1411-A001 or 1411-B002
+    if (RegExp(r'^\d{4}-[A-Za-z]+-?\d+$').hasMatch(trimmed)) {
+      final parts = trimmed.split('-');
+      if (d.hour < 3 && parts[0] != prefix) {
+        return '$prefix-${parts.sublist(1).join('-')}';
+      }
+      return trimmed;
+    }
+
+    // Already in standard numeric format: 2910-001
     if (RegExp(r'^\d{4}-\d+$').hasMatch(trimmed)) {
       final parts = trimmed.split('-');
       // If the bill was recorded between 00:00 and 02:59, the 3:00 AM rule means it belongs to previous calendar day.
@@ -165,6 +176,14 @@ class Bill {
         return '$prefix-${parts[1].padLeft(3, '0')}';
       }
       return '${parts[0]}-${parts[1].padLeft(3, '0')}';
+    }
+
+    // Terminal prefix + number: e.g. "A001" or "A-1"
+    final termMatch = RegExp(r'^([A-Za-z]+)-?(\d+)$').firstMatch(trimmed);
+    if (termMatch != null) {
+      final t = termMatch.group(1)!.toUpperCase();
+      final n = termMatch.group(2)!.padLeft(3, '0');
+      return '$prefix-$t$n';
     }
 
     // Pure sequential number: e.g. "1" or "001"
@@ -342,6 +361,7 @@ class Bill {
       customerPhone: custPhone,
       deliveryAddress: delivAddr,
       deliveryNotes: notes,
+      createdBy: json['created_by'] as String?,
       createdAt: createdAtVal,
       printedAt: json['printed_at'] != null
           ? DateTime.parse(json['printed_at'] as String)
@@ -447,6 +467,7 @@ class Bill {
       'customer_phone': customerPhone,
       'delivery_address': deliveryAddress,
       'delivery_notes': deliveryNotes,
+      if (createdBy != null) 'created_by': createdBy,
       'created_at': createdAt.toUtc().toIso8601String(),
       'printed_at': (printedAt ?? createdAt).toUtc().toIso8601String(),
       'bill_items': items.map((i) => i.toJson()).toList(),
@@ -478,6 +499,7 @@ class Bill {
     String? customerPhone,
     String? deliveryAddress,
     String? deliveryNotes,
+    String? createdBy,
     DateTime? createdAt,
     DateTime? printedAt,
     List<BillItem>? items,
@@ -508,6 +530,7 @@ class Bill {
       customerPhone: customerPhone ?? this.customerPhone,
       deliveryAddress: deliveryAddress ?? this.deliveryAddress,
       deliveryNotes: deliveryNotes ?? this.deliveryNotes,
+      createdBy: createdBy ?? this.createdBy,
       createdAt: createdAt ?? this.createdAt,
       printedAt: printedAt ?? this.printedAt,
       items: items ?? this.items,

@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         val customAppId = project.findProperty("APP_ID") as? String ?: "com.cfc.cfc_pos"
-        val customAppLabel = project.findProperty("APP_LABEL") as? String ?: "CFC POS"
+        val customAppLabel = project.findProperty("APP_LABEL") as? String ?: "POSWare"
         applicationId = customAppId
         manifestPlaceholders["appLabel"] = customAppLabel
         minSdk = flutter.minSdkVersion

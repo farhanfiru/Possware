@@ -12,8 +12,9 @@ extension PosProviderBilling on PosProvider {
     // Instant offline display: if offline, immediately load from local disk with 0ms latency
     if (!OfflineSyncService().isOnline) {
       final localBills = LocalStorageService().getBills();
-      if (localBills.isNotEmpty || _recentBills.isEmpty) {
-        _recentBills = localBills;
+      final filteredLocal = localBills.where((b) => isBillForUser(b)).toList();
+      if (filteredLocal.isNotEmpty || _recentBills.isEmpty) {
+        _recentBills = filteredLocal;
         notify();
       }
       return;
@@ -24,21 +25,44 @@ extension PosProviderBilling on PosProvider {
       final bizDateStr =
           '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
 
-      // Always load all bills for today's business date
+      final currentUid = _authUserId ?? _supabase.auth.currentUser?.id;
+      final currentTerm = _authTerminalPrefix;
+
+      // Always load bills for today's business date (strictly filtered for staff user if not admin)
       dynamic response;
       try {
-        response = await _supabase
+        var query = _supabase
             .from('bills')
             .select('*, bill_items(*), orders(*, order_items(*))')
-            .or('business_date.eq.$bizDateStr,created_at.gte.${cutoff.toUtc().toIso8601String()}')
+            .or('business_date.eq.$bizDateStr,created_at.gte.${cutoff.toUtc().toIso8601String()}');
+
+        if (!_authIsAdmin && currentUid != null && currentUid.isNotEmpty) {
+          if (currentTerm != null && currentTerm.isNotEmpty) {
+            query = query.or('created_by.eq.$currentUid,bill_number.ilike.%-$currentTerm%');
+          } else {
+            query = query.eq('created_by', currentUid);
+          }
+        }
+
+        response = await query
             .order('created_at', ascending: false)
             .limit(200)
             .timeout(const Duration(seconds: 8));
       } catch (_) {
-        response = await _supabase
+        var fallbackQuery = _supabase
             .from('bills')
             .select('*, bill_items(*), orders(*, order_items(*))')
-            .gte('created_at', cutoff.toUtc().toIso8601String())
+            .gte('created_at', cutoff.toUtc().toIso8601String());
+
+        if (!_authIsAdmin && currentUid != null && currentUid.isNotEmpty) {
+          if (currentTerm != null && currentTerm.isNotEmpty) {
+            fallbackQuery = fallbackQuery.or('created_by.eq.$currentUid,bill_number.ilike.%-$currentTerm%');
+          } else {
+            fallbackQuery = fallbackQuery.eq('created_by', currentUid);
+          }
+        }
+
+        response = await fallbackQuery
             .order('created_at', ascending: false)
             .limit(200)
             .timeout(const Duration(seconds: 8));
@@ -114,55 +138,68 @@ extension PosProviderBilling on PosProvider {
         return !t.isBefore(cutoff);
       }).toList();
 
-      // Clean local storage: delete ONLY settled (fully paid) bills that already exist fully in Supabase.
-      // Unsettled / unpaid bills MUST ALWAYS be preserved on local disk so they are 100% safe offline!
+      // Preserve all of today's bills on local disk so the tablet always has full offline sequence memory!
+      // Only prune older settled bills from past business days.
       for (final rb in remoteBills) {
-        if (rb.isPaid && rb.remainingAmount <= 0) {
-          LocalStorageService().deleteBill(rb.id);
-          if (rb.orderId.isNotEmpty) {
-            LocalStorageService().deleteBill(rb.orderId);
-          }
-        } else {
-          // Keep unsettled bill safely saved in local storage (unless already paid and pending in queue)!
+        final isToday = (rb.businessDate != null && rb.businessDate == bizDateStr) ||
+            !rb.createdAt.toLocal().isBefore(cutoff);
+        if (isToday) {
           final isPendingInQueue = pendingOfflineBillIds.contains(rb.id) ||
               (rb.orderId.isNotEmpty && pendingOfflineBillIds.contains(rb.orderId));
           final localPaid = localPaidMap[rb.id] ?? (rb.orderId.isNotEmpty ? localPaidMap[rb.orderId] : null);
           if (!isPendingInQueue || localPaid == null) {
             LocalStorageService().upsertBill(rb);
           }
+        } else if (rb.isPaid && rb.remainingAmount <= 0) {
+          LocalStorageService().deleteBill(rb.id);
+          if (rb.orderId.isNotEmpty) {
+            LocalStorageService().deleteBill(rb.orderId);
+          }
         }
       }
 
+      // Authoritative Supabase Reconciliation:
+      // When online and no pending offline mutations exist in the queue, Supabase is the single source of truth.
+      // Any paid bills on local disk that no longer exist in Supabase were deleted on the server — purge them!
+      // NEVER purge an unpaid/unsettled bill — if it is not on remote, it still needs to be paid or synced!
       final localBills = LocalStorageService().getBills();
-      for (final lb in localBills) {
+      if (pendingOfflineBillIds.isEmpty && pendingOfflineOrderIds.isEmpty) {
+        final remoteIds = remoteBills.map((b) => b.id).toSet();
+        final remoteOrderIds = remoteBills.map((b) => b.orderId).where((id) => id.isNotEmpty).toSet();
+        for (final lb in localBills) {
+          if (lb.isPaid && !remoteIds.contains(lb.id) && !remoteOrderIds.contains(lb.orderId)) {
+            LocalStorageService().deleteBill(lb.id);
+            if (lb.orderId.isNotEmpty) {
+              LocalStorageService().deleteBill(lb.orderId);
+            }
+          }
+        }
+      }
+
+      // Re-read local bills after purge and add ONLY genuine pending offline queue items or local unpaid bills
+      final freshLocalBills = LocalStorageService().getBills();
+      for (final lb in freshLocalBills) {
         final matchesRemote = remoteBills.any((r) => r.id == lb.id || (r.orderId.isNotEmpty && r.orderId == lb.orderId));
         if (!matchesRemote && !lb.isCancelled) {
           final isPending = pendingOfflineBillIds.contains(lb.id) ||
               (lb.orderId.isNotEmpty && pendingOfflineOrderIds.contains(lb.orderId));
-          if (lb.isUnpaid || lb.isPartiallyPaid || lb.remainingAmount > 0 || isPending) {
+          if (isPending || (!lb.isPaid && lb.remainingAmount > 0)) {
             remoteBills.add(lb);
           }
         }
       }
 
-      // Also ensure any in-memory active unpaid bills are preserved
-      for (final mb in _recentBills) {
-        final matchesRemote = remoteBills.any((r) => r.id == mb.id || (r.orderId.isNotEmpty && r.orderId == mb.orderId));
-        if (!matchesRemote && !mb.isCancelled && (mb.isUnpaid || mb.isPartiallyPaid || mb.remainingAmount > 0)) {
-          remoteBills.add(mb);
-        }
-      }
-
       remoteBills.sort((a, b) => (b.printedAt ?? b.createdAt).compareTo(a.printedAt ?? a.createdAt));
 
-      _recentBills = remoteBills;
+      _recentBills = remoteBills.where((b) => isBillForUser(b)).toList();
       notify();
     } catch (e) {
       debugPrint('[PosProvider] loadRecentBills offline/error: $e');
       OfflineSyncService().markOffline();
       final localBills = LocalStorageService().getBills();
-      if (localBills.isNotEmpty || _recentBills.isEmpty) {
-        _recentBills = localBills;
+      final filteredLocal = localBills.where((b) => isBillForUser(b)).toList();
+      if (filteredLocal.isNotEmpty || _recentBills.isEmpty) {
+        _recentBills = filteredLocal;
         notify();
       }
     }
@@ -353,7 +390,7 @@ extension PosProviderBilling on PosProvider {
       final DiningTable? snapshotTable = _selectedTable;
       final OrderType snapshotOrderType = _orderType;
       final String? custName = customerNameController.text.trim().isNotEmpty
-          ? customerNameController.text.trim()
+          ? customerNameController.text.trim().toLowerCase()
           : null;
       final String? custPhone = customerPhoneController.text.trim().isNotEmpty
           ? customerPhoneController.text.trim()
@@ -453,6 +490,7 @@ extension PosProviderBilling on PosProvider {
         customerPhone: custPhone,
         deliveryAddress: delivAddress,
         deliveryNotes: effectiveNotes,
+        createdBy: _supabase.auth.currentUser?.id,
         createdAt: nowTime,
         printedAt: nowTime,
         items: cartSnapshot
@@ -470,38 +508,48 @@ extension PosProviderBilling on PosProvider {
             .toList(),
       );
 
+      final billPayload = <String, dynamic>{
+        'id': billObj.id,
+        'bill_number': billObj.billNumber,
+        'business_date': bizDateStr,
+        'order_id': billObj.orderId,
+        'order_number': billObj.orderNumber,
+        'order_type': billObj.orderType,
+        'table_display': billObj.tableDisplay,
+        'customer_name': billObj.customerName,
+        'customer_phone': billObj.customerPhone,
+        'delivery_address': billObj.deliveryAddress,
+        'delivery_notes': billObj.deliveryNotes,
+        'subtotal': billObj.subtotal,
+        'discount': billObj.discount,
+        'tax': billObj.tax,
+        'total_amount': billObj.totalAmount,
+        'paid_amount': billObj.paidAmount,
+        'cash_amount': billObj.cashAmount,
+        'upi_amount': billObj.upiAmount,
+        'current_version': billObj.currentVersion,
+        'status': billObj.status,
+        'payment_status': billObj.paymentStatus,
+        'payment_method': billObj.paymentMethod,
+        'created_at': billObj.createdAt.toUtc().toIso8601String(),
+        'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
+      };
+      final billItemsPayload = billObj.items.map((i) => {
+        'id': i.id,
+        'bill_id': billObj.id,
+        'shop_id': i.shopId,
+        'product_id': i.productId,
+        'product_name': i.productName,
+        'quantity': i.quantity,
+        'unit_price': i.unitPrice,
+        'subtotal': i.subtotal,
+      }).toList();
+
       // If offline, enqueue to sync service so it pushes seamlessly once reconnected
       if (isOfflineBill) {
         await OfflineSyncService().enqueue('SAVE_BILL', {
-          'bill': {
-            'id': billObj.id,
-            'bill_number': billObj.billNumber,
-            'business_date': bizDateStr,
-            'order_id': billObj.orderId,
-            'subtotal': billObj.subtotal,
-            'discount': billObj.discount,
-            'tax': billObj.tax,
-            'total_amount': billObj.totalAmount,
-            'paid_amount': billObj.paidAmount,
-            'cash_amount': billObj.cashAmount,
-            'upi_amount': billObj.upiAmount,
-            'current_version': billObj.currentVersion,
-            'status': billObj.status,
-            'payment_status': billObj.paymentStatus,
-            'payment_method': billObj.paymentMethod,
-            'created_at': billObj.createdAt.toUtc().toIso8601String(),
-            'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
-          },
-          'bill_items': billObj.items.map((i) => {
-            'id': i.id,
-            'bill_id': billObj.id,
-            'shop_id': i.shopId,
-            'product_id': i.productId,
-            'product_name': i.productName,
-            'quantity': i.quantity,
-            'unit_price': i.unitPrice,
-            'subtotal': i.subtotal,
-          }).toList(),
+          'bill': billPayload,
+          'bill_items': billItemsPayload,
         });
       }
 
@@ -513,7 +561,14 @@ extension PosProviderBilling on PosProvider {
 
       // Background remote sync to Supabase (ensures bills table is updated immediately when online)
       scheduleMicrotask(() async {
-        await _syncBillToRemote(billObj);
+        final synced = await _syncBillToRemote(billObj);
+        if (!synced) {
+          // If remote sync timed out or network blipped, guarantee delivery by enqueueing
+          await OfflineSyncService().enqueue('SAVE_BILL', {
+            'bill': billPayload,
+            'bill_items': billItemsPayload,
+          });
+        }
       });
 
       // Update local in-memory collections so the bill shows immediately in Payments & Daily Sales
@@ -685,6 +740,7 @@ extension PosProviderBilling on PosProvider {
         customerPhone: effectiveOrder.customerPhone,
         deliveryAddress: effectiveOrder.deliveryAddress,
         deliveryNotes: effectiveOrder.deliveryNotes,
+        createdBy: effectiveOrder.createdBy ?? _supabase.auth.currentUser?.id,
         createdAt: nowTime,
         printedAt: nowTime,
         items: effectiveOrder.items.map((i) => BillItem(
@@ -700,37 +756,47 @@ extension PosProviderBilling on PosProvider {
         )).toList(),
       );
 
+      final billPayload = <String, dynamic>{
+        'id': billObj.id,
+        'bill_number': billObj.billNumber,
+        'business_date': bizDateStr,
+        'order_id': billObj.orderId,
+        'order_number': billObj.orderNumber,
+        'order_type': billObj.orderType,
+        'table_display': billObj.tableDisplay,
+        'customer_name': billObj.customerName,
+        'customer_phone': billObj.customerPhone,
+        'delivery_address': billObj.deliveryAddress,
+        'delivery_notes': billObj.deliveryNotes,
+        'subtotal': billObj.subtotal,
+        'discount': billObj.discount,
+        'tax': billObj.tax,
+        'total_amount': billObj.totalAmount,
+        'paid_amount': billObj.paidAmount,
+        'cash_amount': billObj.cashAmount,
+        'upi_amount': billObj.upiAmount,
+        'current_version': billObj.currentVersion,
+        'status': billObj.status,
+        'payment_status': billObj.paymentStatus,
+        'payment_method': billObj.paymentMethod,
+        'created_at': billObj.createdAt.toUtc().toIso8601String(),
+        'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
+      };
+      final billItemsPayload = billObj.items.map((i) => {
+        'id': i.id,
+        'bill_id': billObj.id,
+        'shop_id': i.shopId,
+        'product_id': i.productId,
+        'product_name': i.productName,
+        'quantity': i.quantity,
+        'unit_price': i.unitPrice,
+        'subtotal': i.subtotal,
+      }).toList();
+
       if (isOfflineBill) {
         await OfflineSyncService().enqueue('SAVE_BILL', {
-          'bill': {
-            'id': billObj.id,
-            'bill_number': billObj.billNumber,
-            'business_date': bizDateStr,
-            'order_id': billObj.orderId,
-            'subtotal': billObj.subtotal,
-            'discount': billObj.discount,
-            'tax': billObj.tax,
-            'total_amount': billObj.totalAmount,
-            'paid_amount': billObj.paidAmount,
-            'cash_amount': billObj.cashAmount,
-            'upi_amount': billObj.upiAmount,
-            'current_version': billObj.currentVersion,
-            'status': billObj.status,
-            'payment_status': billObj.paymentStatus,
-            'payment_method': billObj.paymentMethod,
-            'created_at': billObj.createdAt.toUtc().toIso8601String(),
-            'printed_at': billObj.printedAt?.toUtc().toIso8601String(),
-          },
-          'bill_items': billObj.items.map((i) => {
-            'id': i.id,
-            'bill_id': billObj.id,
-            'shop_id': i.shopId,
-            'product_id': i.productId,
-            'product_name': i.productName,
-            'quantity': i.quantity,
-            'unit_price': i.unitPrice,
-            'subtotal': i.subtotal,
-          }).toList(),
+          'bill': billPayload,
+          'bill_items': billItemsPayload,
         });
       }
 
@@ -742,7 +808,14 @@ extension PosProviderBilling on PosProvider {
 
       // Background remote sync to Supabase (ensures bills table is updated immediately when online)
       scheduleMicrotask(() async {
-        await _syncBillToRemote(billObj);
+        final synced = await _syncBillToRemote(billObj);
+        if (!synced) {
+          // If remote sync timed out or network blipped, guarantee delivery by enqueueing
+          await OfflineSyncService().enqueue('SAVE_BILL', {
+            'bill': billPayload,
+            'bill_items': billItemsPayload,
+          });
+        }
       });
 
       // Immediately move from active orders to payments in-memory and mark terminal
@@ -984,12 +1057,12 @@ extension PosProviderBilling on PosProvider {
           payments: newPaymentRecords,
         );
 
+        await LocalStorageService().upsertBill(updatedBill);
         _recentBills.removeWhere((b) => b.id == billId);
         _recentBills.insert(0, updatedBill);
         // Also update _cloudBills so Daily Sales screen reflects payment immediately
         _cloudBills.removeWhere((b) => b.id == billId);
         _cloudBills.insert(0, updatedBill);
-        LocalStorageService().upsertBill(updatedBill);
       }
 
       bool isOffline = !OfflineSyncService().isOnline || billId.startsWith('OFFLINE_');
@@ -1005,20 +1078,14 @@ extension PosProviderBilling on PosProvider {
 
             // Ensure order exists in orders table so foreign key constraint is satisfied
             if (targetBill.orderId.isNotEmpty) {
-              final rawOrdType = (targetBill.orderType ?? '').toUpperCase();
-              final isDeliv = rawOrdType == 'DELIVERY' ||
-                  (targetBill.deliveryAddress != null && targetBill.deliveryAddress!.trim().isNotEmpty);
-              final dbOrdType = isDeliv
-                  ? 'DELIVERY'
-                  : (rawOrdType == 'PARCEL'
-                      ? 'PARCEL'
-                      : (rawOrdType == 'WALKIN' || rawOrdType == 'TAKE_AWAY'
-                          ? 'WALKIN'
-                          : (targetBill.tableDisplay != null && targetBill.tableDisplay!.trim().isNotEmpty ? 'DINE_IN' : null)));
+              final rawOrdType = targetBill.orderType;
+              final hasDelivAddr = targetBill.deliveryAddress != null && targetBill.deliveryAddress!.trim().isNotEmpty;
+              final dbOrdType = OrderTypeExtension.resolveDbOrderType(rawOrdType, hasDelivAddr: hasDelivAddr);
 
               final ordData = <String, dynamic>{
                 'id': targetBill.orderId,
                 'status': 'COMPLETED',
+                'order_type': dbOrdType,
                 'total_amount': targetBill.totalAmount,
                 'subtotal': targetBill.subtotal,
                 'discount': targetBill.discount,
@@ -1028,9 +1095,6 @@ extension PosProviderBilling on PosProvider {
               };
               if (targetBill.orderNumber != null && targetBill.orderNumber!.isNotEmpty) {
                 ordData['order_number'] = targetBill.orderNumber;
-              }
-              if (dbOrdType != null) {
-                ordData['order_type'] = dbOrdType;
               }
               if (targetBill.customerName != null) ordData['customer_name'] = targetBill.customerName;
               if (targetBill.customerPhone != null) ordData['customer_phone'] = targetBill.customerPhone;
@@ -1118,35 +1182,29 @@ extension PosProviderBilling on PosProvider {
             OfflineSyncService().markOnline();
           }
 
-          // Once pushed to Supabase fully, delete from device local storage only if fully settled
-          final isFullySettled = (updatedBill != null && updatedBill.isPaid && updatedBill.remainingAmount <= 0) ||
-              (targetBill != null && targetBill.isPaid && targetBill.remainingAmount <= 0);
-          if (isFullySettled) {
-            LocalStorageService().deleteBill(billId);
-            if (orderId != null) {
-              LocalStorageService().deleteBill(orderId);
-            }
-            final isMatchingOrder = _currentActiveOrderId != null &&
-                (_currentActiveOrderId == orderId || (targetBill != null && _currentActiveOrderId == targetBill.orderId));
-            final isMatchingNum = _currentActiveOrderNumber != null && targetBill != null && (
-                _currentActiveOrderNumber == targetBill.orderNumber ||
-                _currentActiveOrderNumber == targetBill.billNumber ||
-                _currentActiveOrderNumber!.endsWith(targetBill.orderNumber ?? '') ||
-                (targetBill.orderNumber != null && targetBill.orderNumber!.endsWith(_currentActiveOrderNumber!)));
+          // Preserve bill in local storage as PAID; it will be pruned safely once confirmed by Supabase in loadRecentBills
+          final settledBill = updatedBill ?? targetBill;
+          if (settledBill != null) {
+            LocalStorageService().upsertBill(settledBill);
+          }
 
-            if (isMatchingOrder || isMatchingNum) {
-              _clearCartInternal();
-              _currentActiveOrderId = null;
-              _currentActiveOrderNumber = null;
-              _currentActiveSessionId = null;
-              _selectedTable = null;
-            }
-          } else if (updatedBill != null) {
-            LocalStorageService().upsertBill(updatedBill);
+          final isMatchingOrder = _currentActiveOrderId != null &&
+              (_currentActiveOrderId == orderId || (targetBill != null && _currentActiveOrderId == targetBill.orderId));
+          final isMatchingNum = _currentActiveOrderNumber != null && targetBill != null && (
+              _currentActiveOrderNumber == targetBill.orderNumber ||
+              _currentActiveOrderNumber == targetBill.billNumber ||
+              _currentActiveOrderNumber!.endsWith(targetBill.orderNumber ?? '') ||
+              (targetBill.orderNumber != null && targetBill.orderNumber!.endsWith(_currentActiveOrderNumber!)));
+
+          if (isMatchingOrder || isMatchingNum) {
+            _clearCartInternal();
+            _currentActiveOrderId = null;
+            _currentActiveOrderNumber = null;
+            _currentActiveSessionId = null;
+            _selectedTable = null;
           }
         } catch (netErr) {
-          debugPrint('[PosProvider] Direct settlement push failed: $netErr, falling back to offline queue.');
-          OfflineSyncService().markOffline();
+          debugPrint('[PosProvider] Direct settlement push failed: $netErr, queueing RECORD_PAYMENT.');
           isOffline = true;
         }
       }
@@ -1409,7 +1467,7 @@ extension PosProviderBilling on PosProvider {
       orderType: _orderType.displayName,
       tableDisplay: _selectedTable?.tableName,
       customerName: customerNameController.text.trim().isNotEmpty
-          ? customerNameController.text.trim()
+          ? customerNameController.text.trim().toLowerCase()
           : null,
       items: _cart,
     );

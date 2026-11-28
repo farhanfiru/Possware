@@ -5,6 +5,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/utils/receipt_printer.dart';
 import '../../core/services/local_storage_service.dart';
 import '../../data/models/bill.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
 import '../widgets/bill_receipt_dialog.dart';
 import '../widgets/payment_dialog.dart';
@@ -26,6 +27,12 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
   @override
   Widget build(BuildContext context) {
     final pos = context.watch<PosProvider>();
+    final auth = context.watch<AuthProvider>();
+
+    // If staff does not have permission to settle bills, restrict default to PAID today
+    if (!auth.canSettleBills && _selectedFilter == 'UNPAID') {
+      _selectedFilter = 'PAID';
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -39,16 +46,16 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // 1. Top Header & Search Bar
-                _buildTopBar(context, pos, isMobile),
+                _buildTopBar(context, pos, auth, isMobile),
                 const SizedBox(height: 12),
 
                 // 2. Filter Pills: UNPAID, PAID TODAY
-                _buildFilterPills(pos),
+                _buildFilterPills(pos, auth),
                 const SizedBox(height: 14),
 
                 // 3. Bills List
                 Expanded(
-                  child: _buildBillsList(context, pos, isMobile),
+                  child: _buildBillsList(context, pos, auth, isMobile),
                 ),
               ],
             ),
@@ -58,7 +65,8 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context, PosProvider pos, bool isMobile) {
+  Widget _buildTopBar(BuildContext context, PosProvider pos, AuthProvider auth, bool isMobile) {
+    final canSettle = auth.canSettleBills;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -68,18 +76,40 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Payment Counter',
-                  style: TextStyle(
-                    fontSize: isMobile ? 20 : 24,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Payment Counter',
+                      style: TextStyle(
+                        fontSize: isMobile ? 20 : 24,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    if (!canSettle) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFBFDBFE), width: 0.8),
+                        ),
+                        child: const Text(
+                          'Reprint Only',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 2),
-                const Text(
-                  'Print bill & collect payment • Cash, GPay & Split',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                Text(
+                  canSettle
+                      ? 'Print bill & collect payment • Cash, GPay & Split'
+                      : 'Search & reprint previous bills • View-only mode',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
               ],
             ),
@@ -127,10 +157,22 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     );
   }
 
-  Widget _buildFilterPills(PosProvider pos) {
-    final allCount = pos.todayBills.length;
-    final unpaidCount = pos.unpaidBills.length;
-    final paidCount = pos.paidBills.length;
+  Widget _buildFilterPills(PosProvider pos, AuthProvider auth) {
+    final allCount = pos.getTodayBillsForUser(
+      userId: auth.currentUser?.id,
+      terminalPrefix: auth.terminalPrefix,
+      isAdmin: auth.isAdmin,
+    ).length;
+    final unpaidCount = pos.getUnpaidBillsForUser(
+      userId: auth.currentUser?.id,
+      terminalPrefix: auth.terminalPrefix,
+      isAdmin: auth.isAdmin,
+    ).length;
+    final paidCount = pos.getPaidBillsForUser(
+      userId: auth.currentUser?.id,
+      terminalPrefix: auth.terminalPrefix,
+      isAdmin: auth.isAdmin,
+    ).length;
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -138,8 +180,10 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Row(
         children: [
-          _buildFilterChip('UNPAID', 'Unpaid ($unpaidCount)', isAlert: unpaidCount > 0),
-          const SizedBox(width: 8),
+          if (auth.canSettleBills) ...[
+            _buildFilterChip('UNPAID', 'Unpaid ($unpaidCount)', isAlert: unpaidCount > 0),
+            const SizedBox(width: 8),
+          ],
           _buildFilterChip('PAID', 'Paid Today ($paidCount)'),
           const SizedBox(width: 8),
           _buildFilterChip('ALL', 'All Bills ($allCount)'),
@@ -204,14 +248,26 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
     );
   }
 
-  Widget _buildBillsList(BuildContext context, PosProvider pos, bool isMobile) {
+  Widget _buildBillsList(BuildContext context, PosProvider pos, AuthProvider auth, bool isMobile) {
     List<Bill> bills;
     if (_selectedFilter == 'PAID') {
-      bills = pos.paidBills;
+      bills = pos.getPaidBillsForUser(
+        userId: auth.currentUser?.id,
+        terminalPrefix: auth.terminalPrefix,
+        isAdmin: auth.isAdmin,
+      );
     } else if (_selectedFilter == 'ALL') {
-      bills = pos.todayBills;
+      bills = pos.getTodayBillsForUser(
+        userId: auth.currentUser?.id,
+        terminalPrefix: auth.terminalPrefix,
+        isAdmin: auth.isAdmin,
+      );
     } else {
-      bills = pos.unpaidBills;
+      bills = pos.getUnpaidBillsForUser(
+        userId: auth.currentUser?.id,
+        terminalPrefix: auth.terminalPrefix,
+        isAdmin: auth.isAdmin,
+      );
     }
 
     if (_searchQuery.isNotEmpty) {
@@ -277,13 +333,13 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
               separatorBuilder: (context, index) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
                 final bill = bills[index];
-                return _buildBillCard(context, pos, bill, isMobile);
+                return _buildBillCard(context, pos, auth, bill, isMobile);
               },
             ),
     );
   }
 
-  Widget _buildBillCard(BuildContext context, PosProvider pos, Bill bill, bool isMobile) {
+  Widget _buildBillCard(BuildContext context, PosProvider pos, AuthProvider auth, Bill bill, bool isMobile) {
     final isPrinting = _printingBillIds.contains(bill.id);
 
     final List<String> itemDescriptions = [];
@@ -546,7 +602,7 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                 _buildPrintBillButton(context, bill, isPrinting),
               ],
             ),
-            if (!bill.isPaid && !bill.isCancelled) ...[
+            if (!bill.isPaid && !bill.isCancelled && auth.canSettleBills) ...[
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -620,7 +676,7 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
                 const SizedBox(width: 12),
 
                 // Payment Options (for Unpaid bills)
-                if (!bill.isPaid && !bill.isCancelled) ...[
+                if (!bill.isPaid && !bill.isCancelled && auth.canSettleBills) ...[
                   _buildPayButton(
                     label: 'Cash',
                     icon: Icons.payments_rounded,
@@ -748,6 +804,16 @@ class _PaymentCounterScreenState extends State<PaymentCounterScreen> {
   }
 
   Future<void> _quickPay(BuildContext context, PosProvider pos, Bill bill, String method) async {
+    final auth = context.read<AuthProvider>();
+    if (!auth.canSettleBills) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Access restricted: You do not have permission to settle bills.')),
+        );
+      }
+      return;
+    }
+
     final amount = bill.remainingAmount;
     final ok = await pos.recordPayment(
       billId: bill.id,

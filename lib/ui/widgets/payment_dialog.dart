@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/bill.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
 
 class PaymentDialog extends StatefulWidget {
@@ -1088,6 +1090,15 @@ class _PaymentDialogState extends State<PaymentDialog> {
       _isProcessing = true;
       _validationError = null;
     });
+
+    final auth = context.read<AuthProvider>();
+    if (!auth.canSettleBills) {
+      setState(() {
+        _isProcessing = false;
+        _validationError = 'Permission denied: You do not have permission to collect payments.';
+      });
+      return;
+    }
 
     if (widget.bill.isParcel &&
         ((_parcelCharge - widget.bill.parcelCharge).abs() > 0.001 ||

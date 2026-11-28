@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 import '../../data/models/bill.dart';
 import '../../data/models/order_item.dart';
 import '../services/printer_service.dart';
+import '../services/restaurant_settings_service.dart';
 import 'formatters.dart';
 
 class PrintResult {
@@ -88,11 +89,16 @@ class ReceiptPrinter {
   }
 
   /// Builds a PDF Document for the customer receipt
-  static pw.Document buildBillPdf(Bill bill, {String restaurantName = 'CFC FOOD COURT'}) {
+  static pw.Document buildBillPdf(Bill bill, {String? restaurantName, String? phone}) {
     final printerService = PrinterService();
     final pdf = pw.Document();
     final is58mm = printerService.is58mm;
     final pageFormat = printerService.pageFormat;
+
+    final store = RestaurantSettingsService().settings;
+    final rName = (restaurantName != null && restaurantName.trim().isNotEmpty) ? restaurantName.trim() : store.restaurantName;
+    final rPhone = (phone != null && phone.trim().isNotEmpty) ? phone.trim() : store.phone;
+    final rAddress = store.address;
 
     // Group items by shop
     final Map<String, List<dynamic>> shopGroups = {};
@@ -111,16 +117,24 @@ class ReceiptPrinter {
             children: [
               pw.Center(
                 child: pw.Text(
-                  restaurantName,
+                  rName,
                   style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 16),
                 ),
               ),
-              pw.Center(
-                child: pw.Text(
-                  'Multi-Shop Food Court & Dining',
-                  style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+              if (rPhone.isNotEmpty)
+                pw.Center(
+                  child: pw.Text(
+                    'Ph: $rPhone',
+                    style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+                  ),
                 ),
-              ),
+              if (rAddress.isNotEmpty)
+                pw.Center(
+                  child: pw.Text(
+                    rAddress,
+                    style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+                  ),
+                ),
               pw.SizedBox(height: 6),
               pw.Divider(thickness: 1, borderStyle: pw.BorderStyle.dashed),
               pw.SizedBox(height: 4),
@@ -376,7 +390,7 @@ class ReceiptPrinter {
   }
 
   /// Prints bill directly to thermal printer if connected (Bluetooth or WiFi)
-  static Future<PrintResult> printBill(Bill bill, {String restaurantName = 'CFC FOOD COURT'}) async {
+  static Future<PrintResult> printBill(Bill bill, {String? restaurantName}) async {
     final printerService = PrinterService();
 
     // 1. If printer is ready & connected, attempt direct print

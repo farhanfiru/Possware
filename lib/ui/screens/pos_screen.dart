@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/order.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
 import '../widgets/cart_summary_panel.dart';
 import '../widgets/category_selector_bar.dart';
@@ -440,6 +441,9 @@ class PosScreen extends StatelessWidget {
   }
 
   void _showMobileTablePickerSheet(BuildContext context, PosProvider pos) {
+    final auth = context.read<AuthProvider>();
+    final userTables = pos.getTablesForUser(assignedFloor: auth.assignedFloor, isAdmin: auth.isAdmin);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -457,9 +461,9 @@ class PosScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Select Dining Table',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                  Text(
+                    'Select Dining Table${auth.assignedFloor != null && !auth.isAdmin ? " (${auth.assignedFloor})" : ""}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, size: 20),
@@ -468,34 +472,63 @@ class PosScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              if (pos.tables.isEmpty)
+              if (userTables.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text('No tables configured', style: TextStyle(color: AppTheme.textSecondary)),
+                  child: Text('No tables configured on your floor', style: TextStyle(color: AppTheme.textSecondary)),
                 )
               else
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
-                  children: pos.tables.map((table) {
+                  children: userTables.map((table) {
                     final isSelected = pos.selectedTable?.id == table.id;
                     final isOccupied = table.isOccupied || table.isMerged;
 
                     return Material(
                       color: Colors.transparent,
                       child: InkWell(
-                        onTap: () {
+                        onTap: () async {
                           if (isOccupied && (pos.currentActiveOrderId == null || table.activeOrderId != pos.currentActiveOrderId)) {
-                            final m = ScaffoldMessenger.of(context);
-                            m.clearSnackBars();
-                            m.showSnackBar(
-                              SnackBar(
-                                content: Text('${table.tableName} is occupied by Order #${table.displayOrderNumber.isNotEmpty ? table.displayOrderNumber : (table.activeOrderNumber ?? "Active")}. Select another table or edit that order in Active Orders.'),
-                                backgroundColor: Colors.orange.shade900,
-                                duration: const Duration(milliseconds: 2200),
-                                showCloseIcon: true,
+                            Navigator.pop(sheetCtx);
+                            if (pos.cart.isEmpty) {
+                              await pos.selectTable(table);
+                              return;
+                            }
+
+                            final orderNum = table.displayOrderNumber.isNotEmpty
+                                ? table.displayOrderNumber
+                                : (table.activeOrderNumber ?? "Active");
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (cctx) => AlertDialog(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                title: Text('Add Items to ${table.tableName}?'),
+                                content: Text(
+                                  'Table "${table.tableName}" is currently occupied by Order #$orderNum.\n\nDo you want to add your current cart items (${pos.cart.length} items) to this existing table order?',
+                                  style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(cctx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF0F172A),
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    onPressed: () => Navigator.pop(cctx, true),
+                                    child: const Text('Add to Table Order'),
+                                  ),
+                                ],
                               ),
                             );
+
+                            if (confirm == true) {
+                              await pos.appendCartToTable(table);
+                            }
                             return;
                           }
                           pos.selectTable(table);

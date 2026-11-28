@@ -50,3 +50,9 @@ app.*.map.json
 # Binary builds
 *.apk
 *.aab
+
+# Credentials & Local Environment Files
+sup.txt
+*.env
+.env
+supabase/.temp/

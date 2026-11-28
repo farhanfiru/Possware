@@ -4,6 +4,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/shop_registry.dart';
 import '../../data/models/order.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
 
 class ActiveOrdersScreen extends StatefulWidget {
@@ -22,14 +23,50 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
   @override
   Widget build(BuildContext context) {
     final pos = context.watch<PosProvider>();
-    final activeOrders = pos.activeOrders.where((order) {
-      if (_selectedFilter == 'ALL') return true;
-      if (_selectedFilter == 'WALKIN') return order.orderType == OrderType.walkIn;
-      if (_selectedFilter == 'PARCEL') return order.orderType == OrderType.parcel;
-      if (_selectedFilter == 'DINE_IN') return order.orderType == OrderType.dineIn;
-      if (_selectedFilter == 'DELIVERY') return order.orderType == OrderType.delivery;
-      return order.orderType.dbValue == _selectedFilter;
-    }).toList();
+    final auth = context.watch<AuthProvider>();
+    final isStaff = auth.isStaff;
+    final currentUserId = auth.currentUser?.id;
+    final staffTerminal = auth.terminalPrefix;
+
+    final userActiveOrders = pos.getActiveOrdersForUser(
+      userId: currentUserId,
+      terminalPrefix: staffTerminal,
+      isAdmin: auth.isAdmin,
+    );
+
+    int walkinCount = 0;
+    int parcelCount = 0;
+    int dineInCount = 0;
+    int deliveryCount = 0;
+    final List<OrderModel> activeOrders = [];
+
+    for (final order in userActiveOrders) {
+      if (order.orderType == OrderType.walkIn) {
+        walkinCount++;
+      } else if (order.orderType == OrderType.parcel) {
+        parcelCount++;
+      } else if (order.orderType == OrderType.dineIn) {
+        dineInCount++;
+      } else if (order.orderType == OrderType.delivery) {
+        deliveryCount++;
+      }
+
+      bool matches = false;
+      if (_selectedFilter == 'ALL') {
+        matches = true;
+      } else if (_selectedFilter == 'WALKIN') {
+        matches = order.orderType == OrderType.walkIn;
+      } else if (_selectedFilter == 'PARCEL') {
+        matches = order.orderType == OrderType.parcel;
+      } else if (_selectedFilter == 'DINE_IN') {
+        matches = order.orderType == OrderType.dineIn;
+      } else if (_selectedFilter == 'DELIVERY') {
+        matches = order.orderType == OrderType.delivery;
+      } else {
+        matches = order.orderType.dbValue == _selectedFilter;
+      }
+      if (matches) activeOrders.add(order);
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -59,7 +96,9 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${pos.activeOrders.length} Open Orders in Kitchen / Dine-In',
+                            isStaff
+                                ? '${userActiveOrders.length} Open Orders (Terminal $staffTerminal)'
+                                : '${userActiveOrders.length} Open Orders across All Stations',
                             style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
                           ),
                         ],
@@ -81,26 +120,26 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: Row(
                     children: [
-                      _buildFilterChip('ALL', 'All (${pos.activeOrders.length})'),
+                      _buildFilterChip('ALL', 'All (${userActiveOrders.length})'),
                       const SizedBox(width: 8),
                       _buildFilterChip(
                         'DINE_IN',
-                        'Dine In (${pos.activeOrders.where((o) => o.orderType == OrderType.dineIn).length})',
+                        'Dine In ($dineInCount)',
                       ),
                       const SizedBox(width: 8),
                       _buildFilterChip(
                         'WALKIN',
-                        'Walkin (${pos.activeOrders.where((o) => o.orderType == OrderType.walkIn).length})',
+                        'Walkin ($walkinCount)',
                       ),
                       const SizedBox(width: 8),
                       _buildFilterChip(
                         'PARCEL',
-                        'Parcel (${pos.activeOrders.where((o) => o.orderType == OrderType.parcel).length})',
+                        'Parcel ($parcelCount)',
                       ),
                       const SizedBox(width: 8),
                       _buildFilterChip(
                         'DELIVERY',
-                        'Delivery (${pos.activeOrders.where((o) => o.orderType == OrderType.delivery).length})',
+                        'Delivery ($deliveryCount)',
                       ),
                       const SizedBox(width: 16),
                     ],

@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../providers/auth_provider.dart';
+import 'login_screen.dart';
 import 'main_layout_screen.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -78,13 +81,18 @@ class _SplashScreenState extends State<SplashScreen>
     _navTimer = Timer(const Duration(milliseconds: 2400), _navigateToHome);
   }
 
-  void _navigateToHome() {
+  Future<void> _navigateToHome() async {
     if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final hasValidSession = await auth.checkExistingSession();
+
+    if (!mounted) return;
+    final Widget targetScreen = hasValidSession ? const MainLayoutScreen() : const LoginScreen();
+
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 400),
-        pageBuilder: (context, animation, secondaryAnimation) =>
-            const MainLayoutScreen(),
+        pageBuilder: (context, animation, secondaryAnimation) => targetScreen,
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return FadeTransition(opacity: animation, child: child);
         },
@@ -159,33 +167,19 @@ class _SplashScreenState extends State<SplashScreen>
 
             const SizedBox(height: 28),
 
-            // 2. CFC POS Text
+            // 2. POSWare Text
             SlideTransition(
               position: _textSlide,
               child: FadeTransition(
                 opacity: _textFade,
-                child: Column(
-                  children: [
-                    Text(
-                      'CFC POS',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 3.0,
-                        color: const Color(0xFF6B1426),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'CHEMBIKKAL FOOD COURT',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 2.2,
-                        color: const Color(0xFF8E8E93),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'POSWare',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 2.0,
+                    color: const Color(0xFF6B1426),
+                  ),
                 ),
               ),
             ),

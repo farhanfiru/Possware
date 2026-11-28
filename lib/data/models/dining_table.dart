@@ -5,6 +5,7 @@ class DiningTable {
   final int capacity;
   final String status; // 'AVAILABLE', 'OCCUPIED', 'MERGED', 'RESERVED'
   final bool isActive;
+  final String floor; // e.g. 'Ground Floor', 'First Floor', 'Second Floor'
   
   // Optional transient/joined fields for UI
   final String? activeSessionId;
@@ -20,6 +21,7 @@ class DiningTable {
     required this.capacity,
     required this.status,
     required this.isActive,
+    this.floor = 'Ground Floor',
     this.activeSessionId,
     this.activeOrderId,
     this.activeOrderNumber,
@@ -54,6 +56,7 @@ class DiningTable {
       capacity: (json['capacity'] as num?)?.toInt() ?? 4,
       status: json['status'] as String? ?? 'AVAILABLE',
       isActive: json['is_active'] as bool? ?? true,
+      floor: json['floor'] as String? ?? 'Ground Floor',
       activeSessionId: json['active_session_id'] as String?,
       activeOrderId: json['active_order_id'] as String?,
       activeOrderNumber: json['active_order_number'] as String?,
@@ -65,7 +68,12 @@ class DiningTable {
   }
 
   DiningTable copyWith({
+    int? tableNumber,
+    String? tableName,
+    int? capacity,
     String? status,
+    bool? isActive,
+    String? floor,
     String? activeSessionId,
     String? activeOrderId,
     String? activeOrderNumber,
@@ -74,11 +82,12 @@ class DiningTable {
   }) {
     return DiningTable(
       id: id,
-      tableNumber: tableNumber,
-      tableName: tableName,
-      capacity: capacity,
+      tableNumber: tableNumber ?? this.tableNumber,
+      tableName: tableName ?? this.tableName,
+      capacity: capacity ?? this.capacity,
       status: status ?? this.status,
-      isActive: isActive,
+      isActive: isActive ?? this.isActive,
+      floor: floor ?? this.floor,
       activeSessionId: activeSessionId ?? this.activeSessionId,
       activeOrderId: activeOrderId ?? this.activeOrderId,
       activeOrderNumber: activeOrderNumber ?? this.activeOrderNumber,
@@ -95,6 +104,7 @@ class DiningTable {
       'capacity': capacity,
       'status': status,
       'is_active': isActive,
+      'floor': floor,
       'active_session_id': activeSessionId,
       'active_order_id': activeOrderId,
       'active_order_number': activeOrderNumber,
