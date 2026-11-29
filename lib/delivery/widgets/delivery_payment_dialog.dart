@@ -484,6 +484,69 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
 
   Widget _buildMethodOption(String method, IconData icon, String label) {
     final isSelected = _selectedMethod == method;
+
+    Color bgColor;
+    Color borderColor;
+    Color contentColor;
+    List<BoxShadow>? shadows;
+
+    if (method == 'CASH') {
+      if (isSelected) {
+        bgColor = const Color(0xFF15803D); // Emerald Green
+        borderColor = const Color(0xFF16A34A);
+        contentColor = Colors.white;
+        shadows = const [
+          BoxShadow(
+            color: Color(0x3315803D),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ];
+      } else {
+        bgColor = const Color(0xFFF0FDF4); // Soft Green
+        borderColor = const Color(0xFFBBF7D0);
+        contentColor = const Color(0xFF15803D);
+        shadows = null;
+      }
+    } else if (method == 'GPAY') {
+      if (isSelected) {
+        bgColor = const Color(0xFF2563EB); // Vibrant GPay Blue
+        borderColor = const Color(0xFF1D4ED8);
+        contentColor = Colors.white;
+        shadows = const [
+          BoxShadow(
+            color: Color(0x332563EB),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ];
+      } else {
+        bgColor = const Color(0xFFEFF6FF); // Soft Blue
+        borderColor = const Color(0xFFBFDBFE);
+        contentColor = const Color(0xFF2563EB);
+        shadows = null;
+      }
+    } else {
+      // SPLIT
+      if (isSelected) {
+        bgColor = const Color(0xFF0F172A);
+        borderColor = const Color(0xFF0F172A);
+        contentColor = Colors.white;
+        shadows = const [
+          BoxShadow(
+            color: Color(0x180F172A),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ];
+      } else {
+        bgColor = const Color(0xFFF1F5F9);
+        borderColor = const Color(0xFFE2E8F0);
+        contentColor = const Color(0xFF475569);
+        shadows = null;
+      }
+    }
+
     return Expanded(
       child: InkWell(
         onTap: () {
@@ -497,28 +560,20 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
           duration: const Duration(milliseconds: 140),
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+            color: bgColor,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? const Color(0xFF0F172A) : const Color(0xFFE2E8F0),
-              width: 1,
+              color: borderColor,
+              width: isSelected ? 1.4 : 1,
             ),
-            boxShadow: isSelected
-                ? const [
-                    BoxShadow(
-                      color: Color(0x180F172A),
-                      blurRadius: 4,
-                      offset: Offset(0, 2),
-                    ),
-                  ]
-                : null,
+            boxShadow: shadows,
           ),
           child: Column(
             children: [
               Icon(
                 icon,
                 size: 20,
-                color: isSelected ? Colors.white : const Color(0xFF64748B),
+                color: contentColor,
               ),
               const SizedBox(height: 4),
               Text(
@@ -526,7 +581,7 @@ class _DeliveryPaymentDialogState extends State<DeliveryPaymentDialog> {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                  color: isSelected ? Colors.white : const Color(0xFF475569),
+                  color: contentColor,
                 ),
               ),
             ],
