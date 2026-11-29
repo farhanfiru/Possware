@@ -2,9 +2,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
+import 'package:provider/provider.dart';
 import '../../core/services/printer_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/pos_printer.dart';
+import '../../providers/pos_provider.dart';
 
 class PrinterSettingsScreen extends StatefulWidget {
   const PrinterSettingsScreen({super.key});
@@ -137,6 +139,14 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     PrinterInterfaceType selectedInterface = existing?.interfaceType ?? PrinterInterfaceType.lan;
     String selectedPaper = existing?.paperSize ?? '80mm';
 
+    final Set<String> selectedShops = Set<String>.from(existing?.assignedShops ?? const ['ALL']);
+    if (selectedShops.isEmpty) selectedShops.add('ALL');
+
+    final posProvider = context.read<PosProvider?>();
+    final availableShops = (posProvider?.shops != null && posProvider!.shops.isNotEmpty)
+        ? posProvider.shops.map((s) => s.name).toList()
+        : ['Thejaj', 'Fruvia', 'Chai Latte', 'Smoocho'];
+
     BluetoothInfo? selectedBt;
     if (existing?.btMacAddress != null && _printerService.availableBtDevices.isNotEmpty) {
       selectedBt = _printerService.availableBtDevices.where((d) => d.macAdress == existing!.btMacAddress).firstOrNull;
@@ -258,6 +268,65 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                                 ],
                               ),
                               const SizedBox(height: 14),
+
+                              // 2b. Assigned Shops (Only shown for KOT or Both)
+                              if (selectedRole == PrinterRole.kot || selectedRole == PrinterRole.both) ...[
+                                Row(
+                                  children: [
+                                    const Text(
+                                      'Assigned Kitchen Counter / Shops',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text('Filter KOT', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                const Text(
+                                  'Only items belonging to selected shops will print on this KOT printer.',
+                                  style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    _buildSelectChip(
+                                      label: 'All Shops',
+                                      isSelected: selectedShops.contains('ALL'),
+                                      onTap: () => setDialogState(() {
+                                        selectedShops.clear();
+                                        selectedShops.add('ALL');
+                                      }),
+                                    ),
+                                    ...availableShops.map((sName) {
+                                      final isSelected = !selectedShops.contains('ALL') &&
+                                          selectedShops.any((s) => s.toLowerCase() == sName.toLowerCase());
+                                      return _buildSelectChip(
+                                        label: sName,
+                                        isSelected: isSelected,
+                                        onTap: () => setDialogState(() {
+                                          selectedShops.remove('ALL');
+                                          if (isSelected) {
+                                            selectedShops.removeWhere((s) => s.toLowerCase() == sName.toLowerCase());
+                                            if (selectedShops.isEmpty) selectedShops.add('ALL');
+                                          } else {
+                                            selectedShops.add(sName);
+                                          }
+                                        }),
+                                      );
+                                    }),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                              ],
 
                               // 3. Connection Interface Type (Bluetooth, LAN, USB)
                               const Text(
@@ -605,6 +674,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                                 lanPort: selectedInterface == PrinterInterfaceType.lan ? (int.tryParse(portCtrl.text.trim()) ?? 9100) : 9100,
                                 paperSize: selectedPaper,
                                 isEnabled: existing?.isEnabled ?? true,
+                                assignedShops: (selectedRole == PrinterRole.bill)
+                                    ? const ['ALL']
+                                    : (selectedShops.isEmpty ? const ['ALL'] : selectedShops.toList()),
                               );
 
                               if (existing != null) {
@@ -867,6 +939,38 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                                     style: const TextStyle(color: Color(0xFF475569), fontSize: 10.5, fontWeight: FontWeight.bold),
                                   ),
                                 ),
+                                // Assigned Shops Badge (for KOT)
+                                if (printer.isKot)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: printer.isAllShops ? const Color(0xFFF1F5F9) : const Color(0xFFFEF2F2),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: printer.isAllShops ? const Color(0xFFE2E8F0) : const Color(0xFFFECACA),
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.storefront_rounded,
+                                          size: 11,
+                                          color: printer.isAllShops ? const Color(0xFF475569) : AppTheme.primary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          printer.assignedShopsSummary,
+                                          style: TextStyle(
+                                            color: printer.isAllShops ? const Color(0xFF475569) : AppTheme.primary,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                               ],
                             ),
                             Row(

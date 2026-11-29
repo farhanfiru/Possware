@@ -355,15 +355,23 @@ class PrinterService extends ChangeNotifier {
 
     bool anySuccess = false;
     for (final printer in targets) {
+      // Filter items according to this printer's assigned shops
+      final targetItems = items.where((it) => printer.handlesItem(it)).toList();
+      if (targetItems.isEmpty) {
+        debugPrint('[PrinterService] Skipping printer "${printer.name}": No items for assigned shops (${printer.assignedShopsSummary})');
+        continue;
+      }
+
       final bytes = EscPosBuilder.buildKotTicket(
         is58mm: printer.is58mm,
         orderNumber: orderNum,
         tableName: tableName,
         orderType: orderType,
-        items: items,
+        items: targetItems,
         timestamp: time,
         notes: notes,
         isRunningOrder: isRunningOrder,
+        shopHeader: printer.isAllShops ? null : printer.assignedShopsSummary.toUpperCase(),
       );
       final ok = await printBytesToPrinter(printer, bytes);
       if (ok) anySuccess = true;
@@ -384,14 +392,21 @@ class PrinterService extends ChangeNotifier {
 
     bool anySuccess = false;
     for (final printer in targets) {
+      final targetItems = order.items.where((it) => printer.handlesItem(it)).toList();
+      if (targetItems.isEmpty) {
+        debugPrint('[PrinterService] Skipping cancellation for "${printer.name}": No items for assigned shops (${printer.assignedShopsSummary})');
+        continue;
+      }
+
       final bytes = EscPosBuilder.buildKotCancellationTicket(
         is58mm: printer.is58mm,
         orderNumber: order.displayOrderNumber,
         tableName: order.tableDisplay,
         orderType: order.orderType.displayName,
-        items: order.items,
+        items: targetItems,
         timestamp: DateTime.now(),
         reason: reason,
+        shopHeader: printer.isAllShops ? null : printer.assignedShopsSummary.toUpperCase(),
       );
       final ok = await printBytesToPrinter(printer, bytes);
       if (ok) anySuccess = true;
@@ -410,13 +425,20 @@ class PrinterService extends ChangeNotifier {
 
     bool anySuccess = false;
     for (final printer in targets) {
+      final targetItems = cancelledItems.where((it) => printer.handlesItem(it)).toList();
+      if (targetItems.isEmpty) {
+        debugPrint('[PrinterService] Skipping item cancellation for "${printer.name}": No items for assigned shops (${printer.assignedShopsSummary})');
+        continue;
+      }
+
       final bytes = EscPosBuilder.buildKotItemCancellationTicket(
         is58mm: printer.is58mm,
         orderNumber: order.displayOrderNumber,
         tableName: order.tableDisplay,
         orderType: order.orderType.displayName,
-        cancelledItems: cancelledItems,
+        cancelledItems: targetItems,
         timestamp: DateTime.now(),
+        shopHeader: printer.isAllShops ? null : printer.assignedShopsSummary.toUpperCase(),
       );
       final ok = await printBytesToPrinter(printer, bytes);
       if (ok) anySuccess = true;

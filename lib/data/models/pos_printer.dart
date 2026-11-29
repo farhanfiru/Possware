@@ -1,3 +1,5 @@
+import '../../core/utils/shop_registry.dart';
+
 enum PrinterRole {
   kot,
   bill,
@@ -70,6 +72,7 @@ class PosPrinter {
   final int lanPort;
   final String paperSize; // '80mm' or '58mm'
   final bool isEnabled;
+  final List<String> assignedShops; // ['ALL'] or specific shop names: ['Thejaj', 'Fruvia', etc.]
 
   const PosPrinter({
     required this.id,
@@ -82,12 +85,58 @@ class PosPrinter {
     this.lanPort = 9100,
     this.paperSize = '80mm',
     this.isEnabled = true,
+    this.assignedShops = const ['ALL'],
   });
 
   bool get isKot => role == PrinterRole.kot || role == PrinterRole.both;
   bool get isBill => role == PrinterRole.bill || role == PrinterRole.both;
   bool get is58mm => paperSize == '58mm';
   bool get is80mm => paperSize == '80mm';
+
+  bool get isAllShops =>
+      assignedShops.isEmpty ||
+      assignedShops.any((s) => s.trim().toUpperCase() == 'ALL');
+
+  /// Checks if this KOT printer handles items for the given shop name
+  bool handlesShop(String? shopName) {
+    if (isAllShops) return true;
+    if (shopName == null || shopName.trim().isEmpty) return false;
+    final target = shopName.trim().toLowerCase();
+    return assignedShops.any((s) {
+      final a = s.trim().toLowerCase();
+      if (a == 'all') return true;
+      if (a == target) return true;
+      if (a.contains('thejaj') && target.contains('thejaj')) return true;
+      if (a.contains('fruv') && target.contains('fruv')) return true;
+      if (a.contains('chai') && target.contains('chai')) return true;
+      if (a.contains('smoo') && target.contains('smoo')) return true;
+      return false;
+    });
+  }
+
+  /// Checks if this KOT printer handles the given order/bill item
+  bool handlesItem(dynamic item) {
+    if (isAllShops) return true;
+    if (item == null) return false;
+    String? sId;
+    String? sName;
+    if (item is Map) {
+      sId = (item['shop_id'] ?? item['shopId'])?.toString();
+      sName = (item['shop_name'] ?? item['shopName'])?.toString();
+    } else {
+      try {
+        sId = (item as dynamic).shopId?.toString();
+        sName = (item as dynamic).shopName?.toString();
+      } catch (_) {}
+    }
+    final resolved = ShopRegistry.resolve(sId, sName);
+    return handlesShop(resolved);
+  }
+
+  String get assignedShopsSummary {
+    if (isAllShops) return 'All Shops';
+    return assignedShops.join(', ');
+  }
 
   String get connectionSubtitle {
     switch (interfaceType) {
@@ -112,6 +161,7 @@ class PosPrinter {
       'lan_port': lanPort,
       'paper_size': paperSize,
       'is_enabled': isEnabled,
+      'assigned_shops': assignedShops,
     };
   }
 
@@ -127,6 +177,11 @@ class PosPrinter {
       lanPort: (json['lan_port'] as num?)?.toInt() ?? 9100,
       paperSize: json['paper_size'] as String? ?? '80mm',
       isEnabled: json['is_enabled'] as bool? ?? true,
+      assignedShops: (json['assigned_shops'] as List<dynamic>?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const ['ALL'],
     );
   }
 
@@ -141,6 +196,7 @@ class PosPrinter {
     int? lanPort,
     String? paperSize,
     bool? isEnabled,
+    List<String>? assignedShops,
   }) {
     return PosPrinter(
       id: id ?? this.id,
@@ -153,6 +209,7 @@ class PosPrinter {
       lanPort: lanPort ?? this.lanPort,
       paperSize: paperSize ?? this.paperSize,
       isEnabled: isEnabled ?? this.isEnabled,
+      assignedShops: assignedShops ?? this.assignedShops,
     );
   }
 }

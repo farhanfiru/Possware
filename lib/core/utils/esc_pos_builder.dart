@@ -340,6 +340,7 @@ class EscPosBuilder {
     DateTime? timestamp,
     String? notes,
     bool isRunningOrder = false,
+    String? shopHeader,
   }) {
     final builder = EscPosBuilder(is58mm: is58mm);
     builder.init();
@@ -351,6 +352,14 @@ class EscPosBuilder {
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
     );
+    if (shopHeader != null && shopHeader.trim().isNotEmpty) {
+      builder.text(
+        '>>> ${shopHeader.trim()} <<<',
+        alignment: EscPosAlign.center,
+        isBold: true,
+        textSize: EscPosSize.doubleHeight,
+      );
+    }
     builder.doubleHr();
 
     // 2. KOT Meta
@@ -411,6 +420,7 @@ class EscPosBuilder {
     required List<dynamic> items,
     DateTime? timestamp,
     String? reason,
+    String? shopHeader,
   }) {
     final builder = EscPosBuilder(is58mm: is58mm);
     builder.init();
@@ -422,6 +432,14 @@ class EscPosBuilder {
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
     );
+    if (shopHeader != null && shopHeader.trim().isNotEmpty) {
+      builder.text(
+        '>>> ${shopHeader.trim()} <<<',
+        alignment: EscPosAlign.center,
+        isBold: true,
+        textSize: EscPosSize.doubleHeight,
+      );
+    }
     builder.text(
       '*** STOP PREPARATION ***',
       alignment: EscPosAlign.center,
@@ -473,6 +491,7 @@ class EscPosBuilder {
     String? orderType,
     required List<dynamic> cancelledItems,
     DateTime? timestamp,
+    String? shopHeader,
   }) {
     final builder = EscPosBuilder(is58mm: is58mm);
     builder.init();
@@ -484,6 +503,14 @@ class EscPosBuilder {
       isBold: true,
       textSize: is58mm ? EscPosSize.doubleHeight : EscPosSize.large,
     );
+    if (shopHeader != null && shopHeader.trim().isNotEmpty) {
+      builder.text(
+        '>>> ${shopHeader.trim()} <<<',
+        alignment: EscPosAlign.center,
+        isBold: true,
+        textSize: EscPosSize.doubleHeight,
+      );
+    }
     builder.text(
       '*** DO NOT PREPARE REMOVED ITEMS ***',
       alignment: EscPosAlign.center,
