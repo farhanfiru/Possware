@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/services/local_storage_service.dart';
 import '../core/services/offline_sync_service.dart';
 import '../core/services/printer_service.dart';
+import '../core/services/whatsapp_billing_service.dart';
+import '../core/services/whatsapp_settings_service.dart';
 import '../core/utils/app_logger.dart';
 import '../core/utils/receipt_printer.dart';
 import '../core/utils/shop_registry.dart';
@@ -1390,12 +1392,10 @@ class PosProvider extends ChangeNotifier {
       _errorMessage = null;
       notifyListeners();
 
-      // 6. For non-dine-in orders, trigger background remote sync
-      if (_orderType != OrderType.dineIn) {
-        scheduleMicrotask(() async {
-          await _syncOrderToRemote(localOrder);
-        });
-      }
+      // 4. Synchronously enqueue SAVE_ORDER to disk BEFORE returning so an order number
+      // can never be committed without its order payload safely persisted for sync.
+      // OfflineSyncService().enqueue() automatically triggers drainQueue() when online.
+      await _enqueueOrderSync(localOrder);
 
       // 5. Automatically send Kitchen Order Ticket (KOT) directly if KOT printer is assigned
       if (PrinterService().hasKotPrinter) {
@@ -1628,7 +1628,7 @@ class PosProvider extends ChangeNotifier {
   }
 
   /// Closes an order in Active Orders: explicitly pushes to Supabase, frees table, and moves bill to Payments
-  Future<bool> closeOrder(OrderModel order) async {
+  Future<bool> closeOrder(OrderModel order, {String? billedBy}) async {
     if (_closingOrderIds.contains(order.id)) return false;
     _closingOrderIds.add(order.id);
     try {
@@ -1656,10 +1656,16 @@ class PosProvider extends ChangeNotifier {
       if (foundBill != null) {
         finalBill = foundBill;
       } else {
-        String bNum;
+        String bNum = '';
         if (order.orderNumber.trim().isNotEmpty) {
-          bNum = Bill.formatBillNumber(order.orderNumber, order.createdAt);
-        } else {
+          final candidate = Bill.formatBillNumber(order.orderNumber, order.createdAt);
+          final isCandidateTaken = _recentBills.any((b) => b.billNumber == candidate && b.orderId != order.id) ||
+              LocalStorageService().getBills().any((b) => b.billNumber == candidate && b.orderId != order.id);
+          if (!isCandidateTaken) {
+            bNum = candidate;
+          }
+        }
+        if (bNum.isEmpty) {
           bNum = await OfflineSyncService().generateOfflineBillNumber(
             knownBills: _recentBills,
             knownOrders: _activeOrders,
@@ -1829,11 +1835,35 @@ class PosProvider extends ChangeNotifier {
       if (PrinterService().hasBillPrinter) {
         scheduleMicrotask(() async {
           try {
-            await PrinterService().printBill(finalBill);
+            final resolvedBill = _recentBills.where((b) => b.id == finalBill.id || b.orderId == order.id).firstOrNull ??
+                LocalStorageService().getBills().where((b) => b.id == finalBill.id || b.orderId == order.id).firstOrNull ??
+                finalBill;
+            await PrinterService().printBill(resolvedBill);
           } catch (e) {
             debugPrint('[PosProvider] Auto Bill print warning: $e');
           }
         });
+      }
+
+      // Automatically send customer bill directly to WhatsApp if enabled and customer phone exists
+      if (WhatsAppSettingsService().isBillingEnabled) {
+        final phone = (finalBill.customerPhone ?? order.customerPhone ?? '').trim();
+        if (phone.isNotEmpty && phone.length >= 10) {
+          scheduleMicrotask(() async {
+            try {
+              final resolvedBill = _recentBills.where((b) => b.id == finalBill.id || b.orderId == order.id).firstOrNull ??
+                  LocalStorageService().getBills().where((b) => b.id == finalBill.id || b.orderId == order.id).firstOrNull ??
+                  finalBill;
+              await WhatsAppBillingService().sendBill(
+                bill: resolvedBill,
+                phone: phone,
+                billedBy: billedBy,
+              );
+            } catch (e) {
+              debugPrint('[PosProvider] Auto WhatsApp bill send warning: $e');
+            }
+          });
+        }
       }
 
       return true;
@@ -2132,29 +2162,18 @@ class PosProvider extends ChangeNotifier {
           await _supabase.from('bill_items').delete().eq('bill_id', effectiveBillId).timeout(const Duration(seconds: 4));
         } catch (_) {}
 
-        final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-        final bItemsData = bill.items.map((i) {
-          final trimmedPid = i.productId?.trim();
-          final pid = (trimmedPid != null &&
-                  trimmedPid.isNotEmpty &&
-                  !trimmedPid.startsWith('CUSTOM') &&
-                  uuidRegex.hasMatch(trimmedPid))
-              ? trimmedPid
-              : null;
-          final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10)
-              ? i.shopId.trim()
-              : '11111111-1111-1111-1111-111111111101';
-          return {
+        final bItemsData = OfflineSyncService.sanitizeAndMergeBillItems(
+          bill.items.map((i) => {
             'id': i.id,
-            'bill_id': effectiveBillId,
-            'shop_id': sid,
-            'product_id': pid,
+            'shop_id': i.shopId,
+            'product_id': i.productId,
             'product_name': i.productName,
             'quantity': i.quantity,
             'unit_price': i.unitPrice,
             'subtotal': i.subtotal,
-          };
-        }).toList();
+          }),
+          effectiveBillId,
+        );
         await _supabase.from('bill_items').upsert(bItemsData, onConflict: 'id').timeout(const Duration(seconds: 4));
       }
 
@@ -2204,7 +2223,7 @@ class PosProvider extends ChangeNotifier {
       }
 
       if (!OfflineSyncService().isOnline || !hasSupabaseClient) {
-        _enqueueOrderSync(order.copyWith(status: effectiveStatus));
+        await _enqueueOrderSync(order.copyWith(status: effectiveStatus));
         return;
       }
 
@@ -2297,11 +2316,11 @@ class PosProvider extends ChangeNotifier {
         rethrow;
       }
       debugPrint('[PosProvider] Background sync order error: $e, enqueuing offline.');
-      _enqueueOrderSync(order);
+      await _enqueueOrderSync(order);
     }
   }
 
-  void _enqueueOrderSync(OrderModel order) {
+  Future<void> _enqueueOrderSync(OrderModel order) async {
     final cutoff = computeBusinessDayCutoff(order.createdAt);
     final bizDateStr =
         '${cutoff.year}-${cutoff.month.toString().padLeft(2, '0')}-${cutoff.day.toString().padLeft(2, '0')}';
@@ -2351,7 +2370,7 @@ class PosProvider extends ChangeNotifier {
         })
         .toList();
 
-    OfflineSyncService().enqueue('SAVE_ORDER', {
+    await OfflineSyncService().enqueue('SAVE_ORDER', {
       'order': orderData,
       'items': itemsToInsert,
     });

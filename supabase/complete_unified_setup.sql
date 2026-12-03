@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS public.promotions (
     sent_count INT NOT NULL DEFAULT 0,
     failed_count INT NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'completed',
+    gateway_used TEXT DEFAULT 'evolution',
     error_message TEXT,
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),

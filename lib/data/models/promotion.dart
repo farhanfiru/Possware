@@ -9,6 +9,7 @@ class PromotionCampaign {
   final String status; // 'draft', 'sending', 'completed', 'failed'
   final String? errorMessage;
   final String? createdBy;
+  final String? gatewayProvider; // 'evolution' | 'meta' | 'twilio'
   final DateTime createdAt;
   final DateTime? updatedAt;
 
@@ -23,6 +24,7 @@ class PromotionCampaign {
     this.status = 'completed',
     this.errorMessage,
     this.createdBy,
+    this.gatewayProvider,
     required this.createdAt,
     this.updatedAt,
   });
@@ -39,6 +41,7 @@ class PromotionCampaign {
       status: json['status']?.toString() ?? 'completed',
       errorMessage: json['error_message']?.toString(),
       createdBy: json['created_by']?.toString(),
+      gatewayProvider: json['gateway_used']?.toString() ?? json['gateway_provider']?.toString(),
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
@@ -60,6 +63,7 @@ class PromotionCampaign {
       'status': status,
       if (errorMessage != null) 'error_message': errorMessage,
       if (createdBy != null) 'created_by': createdBy,
+      if (gatewayProvider != null) 'gateway_used': gatewayProvider,
       'created_at': createdAt.toUtc().toIso8601String(),
       if (updatedAt != null) 'updated_at': updatedAt!.toUtc().toIso8601String(),
     };
@@ -81,6 +85,19 @@ class PromotionCampaign {
         return 'Custom Selected';
       default:
         return targetAudience;
+    }
+  }
+
+  String get gatewayLabel {
+    switch (gatewayProvider) {
+      case 'evolution':
+        return 'Evolution API (Self-Hosted)';
+      case 'meta':
+        return 'Meta Cloud API';
+      case 'twilio':
+        return 'Twilio';
+      default:
+        return 'WhatsApp Gateway';
     }
   }
 }

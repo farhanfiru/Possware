@@ -44,6 +44,58 @@ class OfflineSyncService extends ChangeNotifier {
   bool get hasSyncErrors => _hasSyncErrors;
   String? get lastSyncErrorMessage => _lastSyncErrorMessage;
 
+  /// Sanitizes UUIDs and merges duplicate non-null `product_id` rows so
+  /// upserts into `bill_items` never violate `uq_bill_items_product (bill_id, product_id)`.
+  static List<Map<String, dynamic>> sanitizeAndMergeBillItems(
+    Iterable<Map<String, dynamic>> rawItems,
+    String billId,
+  ) {
+    final uuidRegex = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
+    final List<Map<String, dynamic>> merged = [];
+    final Map<String, int> byProductId = {};
+
+    for (final m in rawItems) {
+      final pid = m['product_id']?.toString().trim();
+      final validPid = (pid != null &&
+              pid.isNotEmpty &&
+              !pid.startsWith('CUSTOM') &&
+              uuidRegex.hasMatch(pid))
+          ? pid
+          : null;
+      final sid = m['shop_id']?.toString().trim();
+      final validSid = (sid != null && sid.length >= 10)
+          ? sid
+          : '11111111-1111-1111-1111-111111111101';
+      final qty = (m['quantity'] as num?)?.toInt() ?? 1;
+      final unitPrice = (m['unit_price'] as num?)?.toDouble() ?? 0.0;
+      final subtotal = (m['subtotal'] as num?)?.toDouble() ?? 0.0;
+
+      if (validPid != null && byProductId.containsKey(validPid)) {
+        final existing = merged[byProductId[validPid]!];
+        existing['quantity'] = (existing['quantity'] as int) + qty;
+        existing['subtotal'] = (existing['subtotal'] as double) + subtotal;
+        continue;
+      }
+
+      if (validPid != null) {
+        byProductId[validPid] = merged.length;
+      }
+      merged.add(<String, dynamic>{
+        'id': m['id'] ?? UuidUtil.newUuid(),
+        'bill_id': billId,
+        'shop_id': validSid,
+        'product_id': validPid,
+        'product_name': m['product_name'] ?? 'Item',
+        'quantity': qty,
+        'unit_price': unitPrice,
+        'subtotal': subtotal,
+      });
+    }
+    return merged;
+  }
+
   /// Dismiss the red sync-error banner without retrying, and drop permanently failing items.
   void clearSyncError() {
     _hasSyncErrors = false;
@@ -410,16 +462,25 @@ class OfflineSyncService extends ChangeNotifier {
               .timeout(const Duration(milliseconds: 1500));
           if (remoteBillNumber != null && remoteBillNumber.toString().trim().isNotEmpty) {
             final billNumStr = remoteBillNumber.toString().trim();
-            final parts = billNumStr.split('-');
-            if (parts.length >= 2) {
-              final digits = parts[1].replaceAll(RegExp(r'[^0-9]'), '');
-              final seq = int.tryParse(digits);
-              if (seq != null) {
-                await prefs.setInt('last_seq_${bizDateKey}_$term', seq);
-                await commitBillSequence(seq, bizDateKey, term);
+            final isTaken = (knownBills?.any((b) => (b.billNumber as String?) == billNumStr) ?? false) ||
+                (knownOrders?.any((o) => (o.orderNumber as String?) == billNumStr) ?? false) ||
+                LocalStorageService().getBills().any((b) => b.billNumber == billNumStr) ||
+                LocalStorageService().getOrders().any((o) => o.orderNumber == billNumStr);
+
+            if (!isTaken) {
+              final parts = billNumStr.split('-');
+              if (parts.length >= 2) {
+                final digits = parts[1].replaceAll(RegExp(r'[^0-9]'), '');
+                final seq = int.tryParse(digits);
+                if (seq != null) {
+                  await prefs.setInt('last_seq_${bizDateKey}_$term', seq);
+                  await commitBillSequence(seq, bizDateKey, term);
+                }
               }
+              return billNumStr;
+            } else {
+              debugPrint('[OfflineSyncService] Remote bill number $billNumStr was already used locally. Falling back to local high-water calculation.');
             }
-            return billNumStr;
           }
         } catch (e) {
           debugPrint('[OfflineSyncService] Remote bill number RPC fallback: $e');
@@ -755,6 +816,13 @@ class OfflineSyncService extends ChangeNotifier {
     final Set<String> succeededItemIds = {};
     bool networkFailureOccurred = false;
 
+    // Track whether the previous item was a bill-writing action so we can
+    // insert a short pause between consecutive bill writes. This prevents
+    // the MAX(bill_number) query in the collision-recovery path from reading
+    // a stale value and assigning a duplicate/skipped sequence number when
+    // two bills flush back-to-back in the same drain cycle.
+    bool lastItemWasBillAction = false;
+
     final queueSnapshot = List<Map<String, dynamic>>.from(_queue);
 
     for (final item in queueSnapshot) {
@@ -764,6 +832,17 @@ class OfflineSyncService extends ChangeNotifier {
       }
 
       final action = item['action'] as String;
+      final isBillAction = action == 'CLOSE_ORDER' ||
+          action == 'SAVE_BILL' ||
+          action == 'RECORD_PAYMENT';
+
+      // If both this item AND the previous item write a bill, wait 2 seconds
+      // so that Supabase has committed the previous bill_number before the
+      // next collision-recovery MAX query runs.
+      if (isBillAction && lastItemWasBillAction) {
+        await Future.delayed(const Duration(seconds: 2));
+      }
+      lastItemWasBillAction = isBillAction;
       final payload = Map<String, dynamic>.from(item['payload'] as Map);
 
       final itemBillId = payload['bill_id'] as String? ??
@@ -923,6 +1002,31 @@ class OfflineSyncService extends ChangeNotifier {
                   break;
                 }
               } catch (_) {}
+            }
+
+            // Verify whether another order in Supabase actually owns this order_number.
+            // Never burn/skip an order number if the 23505 was caused by something else
+            // or if the order_number is not actually taken in Supabase.
+            final currentOrdNum = (orderData['order_number'] as String? ?? '').trim();
+            bool orderNumTakenByOther = false;
+            if (currentOrdNum.isNotEmpty) {
+              try {
+                final ownerRow = await client
+                    .from('orders')
+                    .select('id')
+                    .eq('order_number', currentOrdNum)
+                    .maybeSingle()
+                    .timeout(const Duration(seconds: 4));
+                if (ownerRow != null && ownerRow['id'] != null && ownerRow['id'] != oId) {
+                  orderNumTakenByOther = true;
+                }
+              } catch (_) {}
+            }
+
+            if (!orderNumTakenByOther) {
+              // The 23505 was NOT caused by order_number collision with another order!
+              // Do NOT bump the sequence — rethrow so the root error is preserved.
+              rethrow;
             }
 
             // Real order_number collision: query Supabase directly for the true max sequence today
@@ -1225,31 +1329,19 @@ class OfflineSyncService extends ChangeNotifier {
           } catch (_) {}
         }
 
-        final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-        for (final bi in billItems) {
-          final m = Map<String, dynamic>.from(bi);
-          final pid = m['product_id']?.toString().trim();
-          final validPid = (pid != null && pid.isNotEmpty && !pid.startsWith('CUSTOM') && uuidRegex.hasMatch(pid))
-              ? pid
-              : null;
-          final sid = m['shop_id']?.toString().trim();
-          final validSid = (sid != null && sid.length >= 10) ? sid : '11111111-1111-1111-1111-111111111101';
-          final cleanItem = <String, dynamic>{
-            'id': m['id'] ?? UuidUtil.newUuid(),
-            'bill_id': billId,
-            'shop_id': validSid,
-            'product_id': validPid,
-            'product_name': m['product_name'] ?? 'Item',
-            'quantity': (m['quantity'] as num?)?.toInt() ?? 1,
-            'unit_price': (m['unit_price'] as num?)?.toDouble() ?? 0.0,
-            'subtotal': (m['subtotal'] as num?)?.toDouble() ?? 0.0,
-          };
-          try {
-            await client.from('bill_items').upsert(cleanItem, onConflict: 'id');
-          } catch (_) {
+        if (billId != null) {
+          final cleanedItems = sanitizeAndMergeBillItems(
+            billItems.map((bi) => Map<String, dynamic>.from(bi)),
+            billId,
+          );
+          for (final cleanItem in cleanedItems) {
             try {
-              await client.from('bill_items').insert(cleanItem);
-            } catch (_) {}
+              await client.from('bill_items').upsert(cleanItem, onConflict: 'id');
+            } catch (_) {
+              try {
+                await client.from('bill_items').insert(cleanItem);
+              } catch (_) {}
+            }
           }
         }
         break;
@@ -1417,23 +1509,24 @@ class OfflineSyncService extends ChangeNotifier {
               await client.from('bills').upsert(fullMap, onConflict: 'id');
 
               if (localBill.items.isNotEmpty) {
-                final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-                final itemsData = localBill.items.map((i) {
-                  final trimmedPid = i.productId?.trim();
-                  final pid = (trimmedPid != null && trimmedPid.isNotEmpty && !trimmedPid.startsWith('CUSTOM') && uuidRegex.hasMatch(trimmedPid)) ? trimmedPid : null;
-                  final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10) ? i.shopId.trim() : '11111111-1111-1111-1111-111111111101';
-                  return {
+                final itemsData = sanitizeAndMergeBillItems(
+                  localBill.items.map((i) => {
                     'id': i.id,
-                    'bill_id': billId,
-                    'shop_id': sid,
-                    'product_id': pid,
+                    'shop_id': i.shopId,
+                    'product_id': i.productId,
                     'product_name': i.productName,
                     'quantity': i.quantity,
                     'unit_price': i.unitPrice,
                     'subtotal': i.subtotal,
-                  };
-                }).toList();
-                await client.from('bill_items').upsert(itemsData, onConflict: 'id');
+                  }),
+                  billId,
+                );
+                try {
+                  await client.from('bill_items').delete().eq('bill_id', billId);
+                  await client.from('bill_items').upsert(itemsData, onConflict: 'id');
+                } catch (itemsErr) {
+                  AppLogger.error('[OfflineSyncService] Self-healing bill_items sync warning for $billId: $itemsErr');
+                }
               }
             } else {
               await client.from('bills').upsert(cleanUpdates, onConflict: 'id');
@@ -1445,31 +1538,17 @@ class OfflineSyncService extends ChangeNotifier {
 
         // 2. Upsert bill items if provided
         if (payload['bill_items'] != null) {
-          final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-          final itemsList = (payload['bill_items'] as List).map((i) {
-            final m = Map<String, dynamic>.from(i as Map);
-            final pid = m['product_id']?.toString().trim();
-            final validPid = (pid != null && pid.isNotEmpty && !pid.startsWith('CUSTOM') && uuidRegex.hasMatch(pid))
-                ? pid
-                : null;
-            final sid = m['shop_id']?.toString().trim();
-            final validSid = (sid != null && sid.length >= 10) ? sid : '11111111-1111-1111-1111-111111111101';
-            return <String, dynamic>{
-              'id': m['id'] ?? UuidUtil.newUuid(),
-              'bill_id': billId,
-              'shop_id': validSid,
-              'product_id': validPid,
-              'product_name': m['product_name'] ?? 'Item',
-              'quantity': (m['quantity'] as num?)?.toInt() ?? 1,
-              'unit_price': (m['unit_price'] as num?)?.toDouble() ?? 0.0,
-              'subtotal': (m['subtotal'] as num?)?.toDouble() ?? 0.0,
-            };
-          }).toList();
+          final itemsList = sanitizeAndMergeBillItems(
+            (payload['bill_items'] as List).map((i) => Map<String, dynamic>.from(i as Map)),
+            billId,
+          );
           if (itemsList.isNotEmpty) {
             try {
               await client.from('bill_items').delete().eq('bill_id', billId);
-            } catch (_) {}
-            await client.from('bill_items').upsert(itemsList, onConflict: 'id');
+              await client.from('bill_items').upsert(itemsList, onConflict: 'id');
+            } catch (itemsErr) {
+              AppLogger.error('[OfflineSyncService] RECORD_PAYMENT bill_items sync warning for $billId: $itemsErr');
+            }
           }
         }
 

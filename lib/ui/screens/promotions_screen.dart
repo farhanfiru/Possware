@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/promotion_service.dart';
+import '../../core/services/whatsapp_settings_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/customer.dart';
 import '../../data/models/promotion.dart';
@@ -506,6 +507,8 @@ class _PromotionsScreenState extends State<PromotionsScreen> with SingleTickerPr
       return;
     }
 
+    final wsSettings = WhatsAppSettingsService().settings;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -538,7 +541,7 @@ class _PromotionsScreenState extends State<PromotionsScreen> with SingleTickerPr
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Ready to dispatch personalized message to ${recipients.length} customer(s) via WhatsApp Cloud Gateway.',
+                      'Ready to dispatch personalized message to ${recipients.length} customer(s) via ${wsSettings.isEvolution ? "Evolution API (Self-Hosted)" : "Meta WhatsApp Cloud API"}.',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                     ),
                   ),
@@ -570,11 +573,27 @@ class _PromotionsScreenState extends State<PromotionsScreen> with SingleTickerPr
     setState(() => _isBroadcasting = true);
 
     final auth = context.read<AuthProvider>();
+    final wsSettings = WhatsAppSettingsService().settings;
+    final gatewayProvider = wsSettings.gatewayProvider;
+
+    final Map<String, dynamic> gatewayConfig = {};
+    if (gatewayProvider == 'evolution') {
+      if (wsSettings.evolutionApiUrl.isNotEmpty) gatewayConfig['evolution_api_url'] = wsSettings.evolutionApiUrl;
+      if (wsSettings.evolutionApiKey.isNotEmpty) gatewayConfig['evolution_api_key'] = wsSettings.evolutionApiKey;
+      if (wsSettings.evolutionInstanceName.isNotEmpty) gatewayConfig['evolution_instance_name'] = wsSettings.evolutionInstanceName;
+    } else {
+      if (wsSettings.metaPhoneNumberId.isNotEmpty) gatewayConfig['meta_phone_number_id'] = wsSettings.metaPhoneNumberId;
+      if (wsSettings.metaAccessToken.isNotEmpty) gatewayConfig['meta_access_token'] = wsSettings.metaAccessToken;
+      if (wsSettings.metaTemplateName.isNotEmpty) gatewayConfig['meta_template_name'] = wsSettings.metaTemplateName;
+    }
+
     final result = await _promotionService.broadcastCampaign(
       title: title,
       messageText: message,
       targetAudience: _targetAudience,
       recipients: recipients,
+      gatewayProvider: gatewayProvider,
+      gatewayConfig: gatewayConfig.isNotEmpty ? gatewayConfig : null,
       createdBy: auth.currentUser?.email ?? 'admin',
     );
 
@@ -1461,7 +1480,7 @@ class _PromotionsScreenState extends State<PromotionsScreen> with SingleTickerPr
                         children: [
                           Text(campaign.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                           Text(
-                            '${campaign.targetAudienceLabel} • ${dateFormatter.format(campaign.createdAt)}',
+                            '${campaign.targetAudienceLabel} • ${campaign.gatewayLabel} • ${dateFormatter.format(campaign.createdAt)}',
                             style: const TextStyle(fontSize: 11.5, color: Colors.grey),
                           ),
                         ],

@@ -600,6 +600,8 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                         ? null
                         : () async {
                             final messenger = ScaffoldMessenger.of(context);
+                            final auth = context.read<AuthProvider>();
+                            final staffName = auth.profile?.fullName ?? auth.currentUser?.email ?? 'Cashier';
                             final confirm = await showDialog<bool>(
                               context: context,
                               builder: (ctx) => AlertDialog(
@@ -626,7 +628,7 @@ class _ActiveOrdersScreenState extends State<ActiveOrdersScreen> {
                             if (confirm == true) {
                               setState(() => _closingOrderIds.add(order.id));
                               try {
-                                final ok = await pos.closeOrder(order);
+                                final ok = await pos.closeOrder(order, billedBy: staffName);
                                 if (mounted && ok) {
                                   messenger.clearSnackBars();
                                   messenger.showSnackBar(

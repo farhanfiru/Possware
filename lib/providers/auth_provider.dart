@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/services/offline_sync_service.dart';
 import '../core/services/restaurant_settings_service.dart';
+import '../core/services/whatsapp_settings_service.dart';
 import '../data/models/user_profile.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -110,6 +111,7 @@ class AuthProvider extends ChangeNotifier {
         // Fetch authoritative restaurant / store settings on login
         scheduleMicrotask(() async {
           await RestaurantSettingsService().fetchRemoteSettings();
+          await WhatsAppSettingsService().fetchRemoteSettings();
         });
 
         _errorMessage = null;

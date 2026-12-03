@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/restaurant_settings_service.dart';
+import '../../core/services/whatsapp_billing_service.dart';
+import '../../core/services/whatsapp_settings_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/receipt_printer.dart';
@@ -29,6 +31,103 @@ class BillReceiptDialog extends StatefulWidget {
 class _BillReceiptDialogState extends State<BillReceiptDialog> {
   static final Map<String, String> _staffNameCache = {};
   String? _resolvedStaffName;
+  bool _isSendingWhatsApp = false;
+
+  Future<void> _handleSendWhatsAppBill(BuildContext context, Bill bill) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final auth = Provider.of<AuthProvider?>(context, listen: false);
+    final staffName = _resolvedStaffName ?? auth?.profile?.fullName ?? auth?.currentUser?.email?.split('@').first ?? 'Cashier';
+    final existingPhone = bill.customerPhone?.trim() ?? '';
+
+    if (existingPhone.isNotEmpty && existingPhone.length >= 10) {
+      setState(() => _isSendingWhatsApp = true);
+      final res = await WhatsAppBillingService().sendBill(
+        bill: bill,
+        phone: existingPhone,
+        billedBy: staffName,
+      );
+      if (mounted) setState(() => _isSendingWhatsApp = false);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: res.success ? AppTheme.cashGreen : const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    // Prompt for WhatsApp phone number
+    final phoneCtrl = TextEditingController();
+    final shouldSend = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFF10B981), size: 22),
+            SizedBox(width: 10),
+            Text('Send WhatsApp Bill', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Bill #${bill.displayBillNumber} - Total: ${Formatters.printCurrency(bill.totalAmount)}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: phoneCtrl,
+              keyboardType: TextInputType.phone,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Customer WhatsApp Mobile',
+                hintText: 'e.g. 9876543210',
+                prefixText: '+91 ',
+                prefixIcon: const Icon(Icons.phone_outlined, size: 18),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: Colors.white,
+            ),
+            icon: const Icon(Icons.send_rounded, size: 16),
+            label: const Text('Send Bill'),
+            onPressed: () => Navigator.pop(ctx, true),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldSend == true && phoneCtrl.text.trim().isNotEmpty) {
+      setState(() => _isSendingWhatsApp = true);
+      final res = await WhatsAppBillingService().sendBill(
+        bill: bill,
+        phone: phoneCtrl.text.trim(),
+        billedBy: staffName,
+      );
+      if (mounted) setState(() => _isSendingWhatsApp = false);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: res.success ? AppTheme.cashGreen : const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -824,61 +923,91 @@ class _BillReceiptDialogState extends State<BillReceiptDialog> {
                 SizedBox(height: isCompactHeight ? 6 : 10),
               ],
 
-              // Bottom Action Buttons: [ 🖨 Print Bill ] and [ Close ]
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: isCompactHeight ? 40 : 46,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.textPrimary,
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: AppTheme.surfaceBorder, width: 1.1),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          elevation: 0,
-                        ),
-                        icon: const Icon(Icons.print_outlined, size: 18),
-                        label: const Text(
-                          'Print Bill',
-                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          final res = await ReceiptPrinter.printBill(bill);
-                          messenger.clearSnackBars();
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(res.message),
-                              backgroundColor: res.success ? AppTheme.cashGreen : Colors.orange.shade800,
-                              duration: const Duration(milliseconds: 2000),
-                              showCloseIcon: true,
+              // Bottom Action Buttons: [ 🖨 Print Bill ], [ 💬 WhatsApp Bill ] and [ Close ]
+              Consumer<WhatsAppSettingsService>(
+                builder: (context, wsService, _) {
+                  final isWhatsAppBillingActive = wsService.isBillingEnabled;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: isCompactHeight ? 40 : 46,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppTheme.textPrimary,
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: AppTheme.surfaceBorder, width: 1.1),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              elevation: 0,
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: SizedBox(
-                      height: isCompactHeight ? 40 : 46,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          elevation: 0,
+                            icon: const Icon(Icons.print_outlined, size: 18),
+                            label: const Text(
+                              'Print Bill',
+                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
+                            ),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              final res = await ReceiptPrinter.printBill(bill);
+                              messenger.clearSnackBars();
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(res.message),
+                                  backgroundColor: res.success ? AppTheme.cashGreen : Colors.orange.shade800,
+                                  duration: const Duration(milliseconds: 2000),
+                                  showCloseIcon: true,
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text(
-                          'Close',
-                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+                      ),
+                      if (isWhatsAppBillingActive) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SizedBox(
+                            height: isCompactHeight ? 40 : 46,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF065F46),
+                                backgroundColor: const Color(0xFFECFDF5),
+                                side: const BorderSide(color: Color(0xFFA7F3D0), width: 1.1),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                elevation: 0,
+                              ),
+                              icon: _isSendingWhatsApp
+                                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF059669)))
+                                  : const Icon(Icons.chat_bubble_outline_rounded, size: 17, color: Color(0xFF059669)),
+                              label: Text(
+                                _isSendingWhatsApp ? 'Sending...' : 'WhatsApp Bill',
+                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                              ),
+                              onPressed: _isSendingWhatsApp ? null : () => _handleSendWhatsAppBill(context, bill),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: isCompactHeight ? 40 : 46,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primary,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              elevation: 0,
+                            ),
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text(
+                              'Close',
+                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               ),
             ],
           ),

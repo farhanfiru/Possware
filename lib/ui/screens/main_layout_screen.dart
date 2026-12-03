@@ -19,6 +19,7 @@ import 'printer_settings_screen.dart';
 import 'promotions_screen.dart';
 import 'staff_management_screen.dart';
 import 'table_management_screen.dart';
+import 'whatsapp_settings_screen.dart';
 
 class PosLayoutTabItem {
   final String sectionKey;
@@ -272,7 +273,46 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                 listenable: OfflineSyncService(),
                 builder: (context, _) {
                   final syncService = OfflineSyncService();
-                  if (!syncService.hasSyncErrors) return const SizedBox.shrink();
+                  if (!syncService.hasSyncErrors &&
+                      !(syncService.pendingCount > 0 && !syncService.isOnline)) {
+                    return const SizedBox.shrink();
+                  }
+                  if (!syncService.hasSyncErrors) {
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      color: const Color(0xFFD97706),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Offline mode: ${syncService.pendingCount} pending order/bill sync(s) saved locally.',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => syncService.drainQueue(),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              backgroundColor: Colors.white.withAlpha(45),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('Sync Now', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
                   return Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -474,6 +514,10 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                         Navigator.of(context).push(
                           MaterialPageRoute(builder: (_) => const PromotionsScreen()),
                         );
+                      } else if (val == 'whatsapp_settings') {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const WhatsAppSettingsScreen()),
+                        );
                       } else if (val == 'printers') {
                         Navigator.of(context).push(
                           MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
@@ -537,6 +581,16 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                               Icon(Icons.campaign_outlined, size: 18),
                               SizedBox(width: 8),
                               Text('Promotions', style: TextStyle(fontSize: 12.5)),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'whatsapp_settings',
+                          child: Row(
+                            children: [
+                              Icon(Icons.chat_bubble_outline_rounded, size: 18, color: Color(0xFF10B981)),
+                              SizedBox(width: 8),
+                              Text('WhatsApp Gateway & Billing', style: TextStyle(fontSize: 12.5)),
                             ],
                           ),
                         ),
@@ -730,6 +784,10 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PromotionsScreen()),
                       );
+                    } else if (val == 'whatsapp_settings') {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const WhatsAppSettingsScreen()),
+                      );
                     } else if (val == 'printers') {
                       Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const PrinterSettingsScreen()),
@@ -777,6 +835,16 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                             Icon(Icons.campaign_outlined, size: 18, color: Color(0xFF334155)),
                             SizedBox(width: 10),
                             Text('Promotions', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'whatsapp_settings',
+                        child: Row(
+                          children: [
+                            Icon(Icons.chat_bubble_outline_rounded, size: 18, color: Color(0xFF10B981)),
+                            SizedBox(width: 10),
+                            Text('WhatsApp Gateway & Billing', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                           ],
                         ),
                       ),

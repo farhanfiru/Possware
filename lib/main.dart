@@ -8,6 +8,7 @@ import 'core/services/local_storage_service.dart';
 import 'core/services/offline_sync_service.dart';
 import 'core/services/printer_service.dart';
 import 'core/services/restaurant_settings_service.dart';
+import 'core/services/whatsapp_settings_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger.dart';
 import 'providers/auth_provider.dart';
@@ -111,6 +112,11 @@ Future<void> main() async {
     } catch (e) {
       debugPrint('RestaurantSettingsService init warning: $e');
     }
+    try {
+      await WhatsAppSettingsService().initialize();
+    } catch (e) {
+      debugPrint('WhatsAppSettingsService init warning: $e');
+    }
   });
 }
 
@@ -126,6 +132,7 @@ class CfcPosApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: OfflineSyncService()),
         ChangeNotifierProvider.value(value: PrinterService()),
         ChangeNotifierProvider.value(value: RestaurantSettingsService()),
+        ChangeNotifierProvider.value(value: WhatsAppSettingsService()),
       ],
       child: MaterialApp(
         title: 'POSWare POS',

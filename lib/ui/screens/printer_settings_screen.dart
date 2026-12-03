@@ -4,9 +4,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/printer_service.dart';
+import '../../core/services/whatsapp_settings_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/pos_printer.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/pos_provider.dart';
+import 'whatsapp_settings_screen.dart';
 
 class PrinterSettingsScreen extends StatefulWidget {
   const PrinterSettingsScreen({super.key});
@@ -818,9 +821,103 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
             )
           : ListView.builder(
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 88),
-              itemCount: printers.length,
+              itemCount: printers.length + 1,
               itemBuilder: (ctx, index) {
-                final printer = printers[index];
+                if (index == 0) {
+                  return Consumer2<WhatsAppSettingsService, AuthProvider>(
+                    builder: (context, wsService, auth, _) {
+                      final isBillingActive = wsService.isBillingEnabled;
+                      final gateway = wsService.gatewayProvider == 'evolution' ? 'Evolution API' : 'Meta Cloud API';
+                      final instance = wsService.evolutionInstanceName.isNotEmpty ? wsService.evolutionInstanceName : 'Default';
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: isBillingActive ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isBillingActive ? const Color(0xFFA7F3D0) : const Color(0xFFE2E8F0),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: isBillingActive ? const Color(0xFFDCFCE7) : const Color(0xFFE2E8F0),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                Icons.chat_bubble_outline_rounded,
+                                color: isBillingActive ? const Color(0xFF059669) : const Color(0xFF64748B),
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Text(
+                                        'WhatsApp e-Billing (Paperless)',
+                                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isBillingActive ? const Color(0xFFD1FAE5) : const Color(0xFFF1F5F9),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          isBillingActive ? 'ACTIVE' : 'DISABLED',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: isBillingActive ? const Color(0xFF047857) : const Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    isBillingActive
+                                        ? 'Direct e-receipts to customer WhatsApp via $gateway ($instance).'
+                                        : 'WhatsApp e-billing is currently disabled by Administrator.',
+                                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (auth.isAdmin)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF0F172A),
+                                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                ),
+                                icon: const Icon(Icons.tune_rounded, size: 15),
+                                label: const Text('Configure', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const WhatsAppSettingsScreen()),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                }
+
+                final printer = printers[index - 1];
                 final isTestingThis = _testingPrinterId == printer.id;
 
                 Color roleBg = const Color(0xFFE0F2FE);

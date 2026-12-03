@@ -457,8 +457,17 @@ extension PosProviderBilling on PosProvider {
       } else {
         // Initial Print (Version 1) - Adopt the order's existing authoritative bill number!
         billId = UuidUtil.newUuid();
+        String candidateNum = '';
         if (_currentActiveOrderNumber != null && _currentActiveOrderNumber!.trim().isNotEmpty) {
-          billNumber = Bill.formatBillNumber(_currentActiveOrderNumber!, nowTime);
+          final candidate = Bill.formatBillNumber(_currentActiveOrderNumber!, nowTime);
+          final isTaken = _recentBills.any((b) => b.billNumber == candidate && b.orderId != _currentActiveOrderId) ||
+              LocalStorageService().getBills().any((b) => b.billNumber == candidate && b.orderId != _currentActiveOrderId);
+          if (!isTaken) {
+            candidateNum = candidate;
+          }
+        }
+        if (candidateNum.isNotEmpty) {
+          billNumber = candidateNum;
         } else {
           billNumber = await OfflineSyncService().generateOfflineBillNumber(
             knownBills: _recentBills,
@@ -683,8 +692,17 @@ extension PosProviderBilling on PosProvider {
       } else {
         // Initial Print (Version 1) - Adopt the order's existing authoritative bill number!
         billId = UuidUtil.newUuid();
+        String candidateNum = '';
         if (effectiveOrder.orderNumber.trim().isNotEmpty) {
-          billNumber = Bill.formatBillNumber(effectiveOrder.orderNumber, effectiveOrder.createdAt);
+          final candidate = Bill.formatBillNumber(effectiveOrder.orderNumber, effectiveOrder.createdAt);
+          final isTaken = _recentBills.any((b) => b.billNumber == candidate && b.orderId != effectiveOrder.id) ||
+              LocalStorageService().getBills().any((b) => b.billNumber == candidate && b.orderId != effectiveOrder.id);
+          if (!isTaken) {
+            candidateNum = candidate;
+          }
+        }
+        if (candidateNum.isNotEmpty) {
+          billNumber = candidateNum;
         } else {
           billNumber = await OfflineSyncService().generateOfflineBillNumber(
             knownBills: _recentBills,
@@ -1140,30 +1158,22 @@ extension PosProviderBilling on PosProvider {
 
             // B. Upsert Bill Items
             if (targetBill.items.isNotEmpty) {
-              final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-              final bItemsData = targetBill.items.map((i) {
-                final trimmedPid = i.productId?.trim();
-                final pid = (trimmedPid != null &&
-                        trimmedPid.isNotEmpty &&
-                        !trimmedPid.startsWith('CUSTOM') &&
-                        uuidRegex.hasMatch(trimmedPid))
-                    ? trimmedPid
-                    : null;
-                final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10)
-                    ? i.shopId.trim()
-                    : '11111111-1111-1111-1111-111111111101';
-                return {
+              final bItemsData = OfflineSyncService.sanitizeAndMergeBillItems(
+                targetBill.items.map((i) => {
                   'id': i.id,
-                  'bill_id': targetBill.id,
-                  'shop_id': sid,
-                  'product_id': pid,
+                  'shop_id': i.shopId,
+                  'product_id': i.productId,
                   'product_name': i.productName,
                   'quantity': i.quantity,
                   'unit_price': i.unitPrice,
                   'subtotal': i.subtotal,
-                };
-              }).toList();
-              await _supabase.from('bill_items').upsert(bItemsData, onConflict: 'id').timeout(const Duration(seconds: 4));
+                }),
+                targetBill.id,
+              );
+              try {
+                await _supabase.from('bill_items').delete().eq('bill_id', targetBill.id).timeout(const Duration(seconds: 3));
+              } catch (_) {}
+              await _supabase.from('bill_items').upsert(bItemsData, onConflict: 'id').timeout(const Duration(seconds: 3));
             }
 
             // Complete order in Supabase
@@ -1251,29 +1261,20 @@ extension PosProviderBilling on PosProvider {
             'created_at': targetBill.createdAt.toUtc().toIso8601String(),
             'printed_at': (targetBill.printedAt ?? targetBill.createdAt).toUtc().toIso8601String(),
           } : null,
-          'bill_items': targetBill?.items.map((i) {
-            final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-            final trimmedPid = i.productId?.trim();
-            final pid = (trimmedPid != null &&
-                    trimmedPid.isNotEmpty &&
-                    !trimmedPid.startsWith('CUSTOM') &&
-                    uuidRegex.hasMatch(trimmedPid))
-                ? trimmedPid
-                : null;
-            final sid = (i.shopId.trim().isNotEmpty && i.shopId.length > 10)
-                ? i.shopId.trim()
-                : '11111111-1111-1111-1111-111111111101';
-            return {
-              'id': i.id,
-              'bill_id': targetBill.id,
-              'shop_id': sid,
-              'product_id': pid,
-              'product_name': i.productName,
-              'quantity': i.quantity,
-              'unit_price': i.unitPrice,
-              'subtotal': i.subtotal,
-            };
-          }).toList(),
+          'bill_items': targetBill != null
+              ? OfflineSyncService.sanitizeAndMergeBillItems(
+                  targetBill.items.map((i) => {
+                    'id': i.id,
+                    'shop_id': i.shopId,
+                    'product_id': i.productId,
+                    'product_name': i.productName,
+                    'quantity': i.quantity,
+                    'unit_price': i.unitPrice,
+                    'subtotal': i.subtotal,
+                  }),
+                  targetBill.id,
+                )
+              : null,
           'payments': paymentRows,
           'bill_updates': {
             'paid_amount': totalPaid,
